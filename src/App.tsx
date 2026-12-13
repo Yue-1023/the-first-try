@@ -446,11 +446,28 @@ const Foliage = ({
       positions[i * 3 + 1] = sphere[i * 3 + 1];
       positions[i * 3 + 2] = sphere[i * 3 + 2];
 
-      // 近四成填进树冠内部撑起体积，六成多是轮生枝条上的针叶（长出层次）
+      // 碎钻层：采样点再投到锥面外的一层薄壳上，像贴在光带周围的亮片
       const leaf = Math.random() < 0.38 ? sampleCone() : sampleBranch();
-      targetPositions[i * 3] = leaf.target[0];
-      targetPositions[i * 3 + 1] = leaf.target[1];
-      targetPositions[i * 3 + 2] = leaf.target[2];
+      let tx = leaf.target[0];
+      let ty = leaf.target[1];
+      let tz = leaf.target[2];
+      if (Math.random() < 0.58) {
+        // 贴着光带的碎钻：取一处带子上的点，横向再散一点
+        const ribbon = RIBBON_POINTS[Math.floor(Math.random() * RIBBON_POINTS.length)];
+        tx = ribbon.x + rnd(0.42);
+        ty = ribbon.y + rnd(0.32);
+        tz = ribbon.z + rnd(0.42);
+      } else {
+        const lh01 = MathUtils.clamp((ty + 11) / 22, 0, 1);
+        const coneR = CONFIG.tree.radius * (1 - lh01) * 0.98;
+        const curR = Math.hypot(tx, tz) || 1e-4;
+        const shell = (coneR / curR) * (0.88 + Math.random() * 0.12);
+        tx *= shell;
+        tz *= shell;
+      }
+      targetPositions[i * 3] = tx;
+      targetPositions[i * 3 + 1] = ty;
+      targetPositions[i * 3 + 2] = tz;
 
       randoms[i] = leaf.random;
       snows[i] = leaf.snow;
@@ -496,7 +513,7 @@ const Foliage = ({
       <treePointsMaterial
         ref={materialRef}
         uColor={new THREE.Color(CONFIG.colors.pine)}
-        uSize={66}
+        uSize={54}
         transparent
         depthWrite={false}
       />
@@ -677,13 +694,13 @@ const ChristmasElements = ({ ignite }: { ignite: { current: number } }) => {
 // ---------------------------------------------------------------------------
 // 彩灯：沿树身绕三圈螺旋灯串，灯挂在线上，线本身也画出来
 // ---------------------------------------------------------------------------
-const LIGHT_STRANDS = 3;
+const LIGHT_STRANDS = 5;
 
 const buildStrand = (index: number, count: number) => {
   const h = CONFIG.tree.height;
   const R = CONFIG.tree.radius;
   const phase = (index / LIGHT_STRANDS) * Math.PI * 2;
-  const turns = 5.2 + index * 0.45;
+  const turns = 3.5 + index * 0.22;
   const points: THREE.Vector3[] = [];
 
   for (let i = 0; i < count; i++) {
@@ -697,37 +714,100 @@ const buildStrand = (index: number, count: number) => {
   return points;
 };
 
+// 把一条螺旋采样线做成一条有宽度的带子（不是圆管）：两侧顶点沿「切线 × 径向」张开
+const buildRibbonGeometry = (points: THREE.Vector3[], width: number) => {
+  const n = points.length;
+  const positions = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  const indices: number[] = [];
+  const tangent = new THREE.Vector3();
+  const radial = new THREE.Vector3();
+  const side = new THREE.Vector3();
+
+  for (let i = 0; i < n; i++) {
+    const point = points[i];
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(n - 1, i + 1)];
+    tangent.subVectors(next, prev).normalize();
+    radial.set(point.x, 0, point.z);
+    if (radial.lengthSq() < 1e-6) radial.set(1, 0, 0);
+    radial.normalize();
+    side.crossVectors(tangent, radial).normalize();
+    // 越往树顶越收窄，像真的卷上去的一条缎带
+    const t = i / (n - 1);
+    const half = (width * (1 - 0.55 * t)) / 2;
+
+    positions[i * 6] = point.x + side.x * half;
+    positions[i * 6 + 1] = point.y + side.y * half;
+    positions[i * 6 + 2] = point.z + side.z * half;
+    positions[i * 6 + 3] = point.x - side.x * half;
+    positions[i * 6 + 4] = point.y - side.y * half;
+    positions[i * 6 + 5] = point.z - side.z * half;
+
+    uvs[i * 4] = t;
+    uvs[i * 4 + 1] = 1;
+    uvs[i * 4 + 2] = t;
+    uvs[i * 4 + 3] = 0;
+
+    if (i < n - 1) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+};
+
+// 五股光带的采样点（碎钻层要贴着这些点长，不是随便撒在锥面上）
+const RIBBON_POINTS: THREE.Vector3[] = Array.from({ length: LIGHT_STRANDS }, (_, s) =>
+  buildStrand(s, 90)
+).flat();
+
 const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; ghost?: boolean }) => {
   const groupRef = useRef<THREE.Group>(null);
 
-  // 电线材质：在标准材质上注入一道跑光，保留原本的金属反射（不换材质类）
-  const wireUniforms = useRef({ uPulse: { value: 0 } });
+  // 光带材质：加法混合，中间实、两边虚，带一道顺着盘旋方向流动的光斑
+  const wireUniforms = useRef({ uPulse: { value: 0 }, uTime: { value: 0 } });
   const wireMaterial = useMemo(() => {
-    const material = new THREE.MeshStandardMaterial({
-      color: '#39435a',
-      emissive: '#2a1c0c',
-      emissiveIntensity: 0.5,
-      roughness: 0.5,
-      metalness: 0.5,
+    return new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.62,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uPulse: wireUniforms.current.uPulse,
+        uTime: wireUniforms.current.uTime,
+        uColorA: { value: new THREE.Color('#ffb964') },
+        uColorB: { value: new THREE.Color('#fff4de') },
+      },
+      vertexShader: `
+        varying vec2 vUvRibbon;
+        void main() {
+          vUvRibbon = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uPulse;
+        uniform float uTime;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        varying vec2 vUvRibbon;
+        void main() {
+          float edge = smoothstep(0.5, 0.12, abs(vUvRibbon.y - 0.5));
+          float flow = 0.55 + 0.45 * sin(vUvRibbon.x * 46.0 - uTime * 2.6);
+          float lit = 1.0 - smoothstep(uPulse, uPulse + 0.045, vUvRibbon.x);
+          float core = edge * (0.45 + 0.55 * flow);
+          vec3 col = mix(uColorA, uColorB, edge * 0.85);
+          float alpha = edge * lit * (0.5 + 0.5 * flow);
+          gl_FragColor = vec4(col * core * (0.6 + 1.7 * lit), alpha);
+        }
+      `,
     });
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.uPulse = wireUniforms.current.uPulse;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vUvWire;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvUvWire = uv;');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uPulse;\nvarying vec2 vUvWire;')
-        .replace(
-          '#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\n' +
-            'float wireLit = 1.0 - smoothstep(uPulse, uPulse + 0.06, vUvWire.x);\n' +
-            'totalEmissiveRadiance += vec3(1.0, 0.62, 0.28) * wireLit * mix(0.5, 1.6, 1.0 - smoothstep(0.8, 1.0, uPulse));\n' +
-            'diffuseColor.rgb *= mix(0.35, 1.0, wireLit);'
-        );
-    };
-    return material;
   }, []);
 
   const { items, wireGeometries } = useMemo(() => {
@@ -759,13 +839,13 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
       }
     }
 
-    // 电线往树里收一点点，藏在灯珠后面；线径够粗才看得见
-    const wireGeometries = wires.map((points) => {
-      const curve = new THREE.CatmullRomCurve3(
-        points.map((p) => new THREE.Vector3(p.x * 0.985, p.y + 0.02, p.z * 0.985))
-      );
-      return new THREE.TubeGeometry(curve, points.length * 3, 0.036, 6, false);
-    });
+    // 光带往树里收一点点，宽度也收窄；每股绕的圈数略不同，叠起来才有层次
+    const wireGeometries = wires.map((points, index) =>
+      buildRibbonGeometry(
+        points.map((p) => new THREE.Vector3(p.x * 0.985, p.y + 0.02, p.z * 0.985)),
+        0.26 + index * 0.018
+      )
+    );
 
     return { items, wireGeometries };
   }, []);
@@ -781,6 +861,7 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
     // 第一拍：光沿电线从树脚跑到树顶
     const pulse = MathUtils.clamp(t / Math.max(INTRO_PLAN.pulseEnd, 0.001), 0, 1);
     wireUniforms.current.uPulse.value = pulse;
+    wireUniforms.current.uTime.value = time;
     // 光走过的位置以上，灯珠还没亮
     const pulseHeight = MathUtils.lerp(-13, 13, pulse);
     const lit = t > 0.0001;
@@ -1778,6 +1859,10 @@ export default function SnowyChristmasTree() {
             <span className="hud-subtitle-line" />
             <p className="hud-subtitle">一棵树 · 一场雪</p>
           </div>
+          <p className="hud-merry" aria-hidden>
+            <span>Merry</span>
+            <span>Christmas</span>
+          </p>
         </div>
 
         <div
