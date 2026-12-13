@@ -1386,6 +1386,9 @@ const GestureController = ({
     let lastCategory = '';
     let streak = 0;
     let lastToggle = 0;
+    // 边沿触发：同一个手势按住不放只算一次，必须松手/换手势后才算下一次
+    let firedCategory = '';
+    let lastSeen = 0;
     // 推理帧率：写在状态条上，用来判断是模型没抓到还是阈值太严
     let inferFrames = 0;
     let inferFps = 0;
@@ -1464,13 +1467,16 @@ const GestureController = ({
       const palm = results.landmarks?.[0]?.[0];
 
       if (gesture && gesture.score > 0.45 && isPalm) {
+        lastSeen = nowMs;
         if (gesture.categoryName === lastCategory) streak += 1;
         else {
           lastCategory = gesture.categoryName;
           streak = 1;
         }
-        if (streak >= 2 && nowMs - lastToggle > 300) {
+        // 只在「刚认出来」那一下触发：按住不放不会每隔 300ms 重来一次
+        if (streak >= 2 && gesture.categoryName !== firedCategory && nowMs - lastToggle > 300) {
           lastToggle = nowMs;
+          firedCategory = gesture.categoryName;
           callbacks.current.onGesture(gesture.categoryName === 'Open_Palm' ? 'CHAOS' : 'FORMED', {
             x: palm?.x ?? 0.5,
             y: palm?.y ?? 0.5,
@@ -1482,6 +1488,8 @@ const GestureController = ({
       } else {
         streak = 0;
         lastCategory = '';
+        // 手离开画面半秒以上，允许同一个手势再次触发
+        if (nowMs - lastSeen > 500) firedCategory = '';
       }
 
       if (palm) {
