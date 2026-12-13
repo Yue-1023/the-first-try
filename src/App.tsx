@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect, Suspense } from 'react';
+import './App.css';
 import { Canvas, useFrame, useThree, extend } from '@react-three/fiber';
 import {
   OrbitControls,
@@ -56,9 +57,10 @@ const rnd = (n: number) => (Math.random() - 0.5) * n;
 // 共享几何体
 // ---------------------------------------------------------------------------
 const GIFT_GEO = new THREE.BoxGeometry(0.72, 0.72, 0.72);
-const BALL_GEO = new THREE.SphereGeometry(0.42, 16, 16);
-const CANE_GEO = new THREE.CylinderGeometry(0.12, 0.12, 1.15, 8);
-const BULB_GEO = new THREE.SphereGeometry(0.7, 8, 8);
+const BALL_GEO = new THREE.SphereGeometry(0.42, 20, 20);
+const CRYSTAL_GEO = new THREE.OctahedronGeometry(0.32, 0);
+const ORNAMENT_CAP_GEO = new THREE.CylinderGeometry(0.11, 0.13, 0.13, 10);
+const BULB_GEO = new THREE.SphereGeometry(0.7, 10, 10);
 
 // ---------------------------------------------------------------------------
 // 树体形状采样：surface=1 落在圆锥表面，surface<1 填充内部
@@ -569,15 +571,25 @@ const ChristmasElements = ({ state }: { state: SceneState }) => {
     <group ref={groupRef}>
       {items.map((item, i) => (
         <group key={i} scale={[item.scale, item.scale, item.scale]} rotation={item.chaosRotation}>
-          <mesh geometry={item.type === 0 ? GIFT_GEO : item.type === 1 ? BALL_GEO : CANE_GEO}>
+          <mesh
+            geometry={item.type === 0 ? GIFT_GEO : item.type === 1 ? BALL_GEO : CRYSTAL_GEO}
+            scale={item.type === 2 ? [0.85, 1.65, 0.85] : [1, 1, 1]}
+          >
             <meshStandardMaterial
               color={item.color}
-              roughness={0.35}
-              metalness={item.type === 1 ? 0.75 : 0.2}
+              roughness={item.type === 1 ? 0.2 : item.type === 2 ? 0.18 : 0.35}
+              metalness={item.type === 1 ? 0.85 : item.type === 2 ? 0.65 : 0.2}
               emissive={item.color}
-              emissiveIntensity={item.type === 1 ? 0.12 : 0.05}
+              emissiveIntensity={item.type === 0 ? 0.05 : 0.16}
             />
           </mesh>
+
+          {/* 彩球与冰晶顶部加一枚小金扣，挂饰更有精致感 */}
+          {item.type !== 0 && (
+            <mesh geometry={ORNAMENT_CAP_GEO} position={[0, item.type === 1 ? 0.43 : 0.52, 0]}>
+              <meshStandardMaterial color="#ffd27a" roughness={0.25} metalness={0.85} emissive="#ffd27a" emissiveIntensity={0.1} />
+            </mesh>
+          )}
 
           {/* 礼物盒：十字丝带 + 顶上的蝴蝶结 */}
           {item.type === 0 && (
@@ -759,13 +771,34 @@ const TopStar = ({ state, onWish }: { state: SceneState; onWish: () => void }) =
       else shape.lineTo(x, y);
     }
     shape.closePath();
-    return new THREE.ExtrudeGeometry(shape, {
+    const geo = new THREE.ExtrudeGeometry(shape, {
       depth: 0.36,
       bevelEnabled: true,
       bevelThickness: 0.08,
       bevelSize: 0.08,
       bevelSegments: 3,
     });
+    geo.center();
+    return geo;
+  }, []);
+
+  const haloTexture = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+      grad.addColorStop(0, 'rgba(255, 244, 210, 0.95)');
+      grad.addColorStop(0.28, 'rgba(255, 210, 122, 0.45)');
+      grad.addColorStop(0.65, 'rgba(255, 190, 99, 0.1)');
+      grad.addColorStop(1, 'rgba(255, 190, 99, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.needsUpdate = true;
+    return texture;
   }, []);
 
   useFrame((rootState, delta) => {
@@ -799,11 +832,20 @@ const TopStar = ({ state, onWish }: { state: SceneState; onWish: () => void }) =
             color={CONFIG.colors.gold}
             emissive={CONFIG.colors.gold}
             emissiveIntensity={1.5}
-            roughness={0.3}
-            metalness={0.5}
+            roughness={0.25}
+            metalness={0.65}
           />
         </mesh>
-        <pointLight color={CONFIG.colors.gold} intensity={7} distance={38} />
+        <sprite scale={[5.6, 5.6, 1]} position={[0, 0, -0.25]}>
+          <spriteMaterial
+            map={haloTexture}
+            transparent
+            opacity={0.78}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+          />
+        </sprite>
+        <pointLight color={CONFIG.colors.gold} intensity={7.5} distance={40} />
       </Float>
     </group>
   );
@@ -1022,7 +1064,7 @@ const WishBurst = ({ trigger }: { trigger: number }) => {
   });
 
   return (
-    <points position={[0, 9.2, 0]}>
+    <points position={[0, CONFIG.tree.height / 2 + 1.6, 0]}>
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" args={[zeros, 3]} />
         <bufferAttribute attach="attributes-aDir" args={[dirs, 3]} />
@@ -1281,7 +1323,7 @@ const GestureController = ({
             y: palm?.y ?? 0.5,
           });
         }
-        if (debugRef.current) status(`DETECTED: ${gesture.categoryName}`);
+        status(`DETECTED: ${gesture.categoryName === 'Open_Palm' ? 'OPEN PALM' : 'CLOSED FIST'}`);
       } else {
         streak = 0;
         lastCategory = '';
@@ -1292,11 +1334,13 @@ const GestureController = ({
         const raw = Math.abs(offset) > 0.05 ? -offset * 0.13 : 0;
         smooth += (raw - smooth) * 0.18;
         callbacks.current.onMove(smooth);
-        if (debugRef.current && !gesture) status('AI READY: NO HAND');
+        if (!gesture || gesture.score <= 0.55 || !isPalm) {
+          status('AI READY: HAND TRACKED');
+        }
       } else {
         smooth *= 0.85;
         callbacks.current.onMove(smooth);
-        if (debugRef.current) status('AI READY: NO HAND');
+        status('AI READY: SHOW HAND');
       }
     };
 
@@ -1412,24 +1456,13 @@ const GestureController = ({
         }}
       />
       {/* 打开 DEBUG 才露出这块小窗：自己的手 + 骨架 + 识别到的手势 */}
-      <canvas
-        ref={canvasRef}
-        style={{
-          position: 'fixed',
-          right: 18,
-          bottom: 96,
-          width: '200px',
-          height: 'auto',
-          borderRadius: '10px',
-          border: '1px solid rgba(255, 210, 122, 0.35)',
-          background: 'rgba(4, 6, 12, 0.6)',
-          opacity: debug ? 1 : 0,
-          transition: 'opacity 0.25s ease',
-          pointerEvents: 'none',
-          transform: 'scaleX(-1)',
-          zIndex: 30,
-        }}
-      />
+      <div className={`debug-panel ${debug ? 'is-open' : ''}`}>
+        <div className="debug-panel-header">
+          <span>HAND TRACKING</span>
+          <span>MIRRORED</span>
+        </div>
+        <canvas ref={canvasRef} className="debug-canvas" />
+      </div>
     </>
   );
 };
@@ -1513,6 +1546,7 @@ export default function SnowyChristmasTree() {
   }, []);
 
   const isError = aiStatus.startsWith('ERROR');
+  const isReady = aiStatus.startsWith('AI READY') || aiStatus.startsWith('DETECTED');
 
   return (
     <div style={{ width: '100vw', height: '100vh', background: '#04060c', position: 'relative', overflow: 'hidden' }}>
@@ -1543,174 +1577,88 @@ export default function SnowyChristmasTree() {
         retryKey={aiRetry}
       />
 
-      {/* 标题 */}
-      <div style={{ position: 'absolute', top: compact ? 20 : 34, left: compact ? 20 : 42, zIndex: 10, pointerEvents: 'none' }}>
-        <p style={{ margin: 0, fontSize: 10, letterSpacing: compact ? 3 : 6, color: 'rgba(215, 228, 255, 0.55)', fontFamily: 'system-ui, sans-serif' }}>
-          SNOWY NIGHT · {new Date().getFullYear()}
-        </p>
-        <h1
-          style={{
-            margin: '8px 0 0',
-            fontSize: compact ? 24 : 30,
-            fontWeight: 500,
-            letterSpacing: compact ? 5 : 8,
-            color: '#f2f6ff',
-            fontFamily: '"Songti SC", "Noto Serif SC", serif',
-            textShadow: '0 0 24px rgba(215, 228, 255, 0.35)',
-          }}
+      <div className="hud-scrim-top" />
+      <div className="hud-scrim-bottom" />
+
+      {/* 顶部栏：左侧标题 + 右侧手势识别状态 */}
+      <header className="hud-top">
+        <div className="hud-title-block">
+          <p className="hud-eyebrow">
+            <span className="hud-eyebrow-dot" />
+            SNOWY NIGHT · {new Date().getFullYear()}
+          </p>
+          <h1 className="hud-title">雪夜圣诞</h1>
+          <div className="hud-subtitle-row">
+            <span className="hud-subtitle-line" />
+            <p className="hud-subtitle">一棵树 · 一场雪</p>
+          </div>
+        </div>
+
+        <div
+          className={`status-pill ${isError ? 'is-error' : ''}`}
+          onClick={() => isError && setAiRetry((value) => value + 1)}
+          title={isError ? '点一下重新申请摄像头' : '手势识别状态'}
         >
-          雪夜圣诞
-        </h1>
-        <p style={{ margin: '6px 0 0', fontSize: 11, letterSpacing: 2, color: 'rgba(215, 228, 255, 0.35)', fontFamily: 'system-ui, sans-serif' }}>
-          一棵树 · 一场雪
-        </p>
-      </div>
+          <span className={`status-dot ${isError ? 'is-error' : isReady ? 'is-ready' : ''}`} />
+          <span>
+            {aiStatus}
+            {isError ? ' ↻' : ''}
+          </span>
+        </div>
+      </header>
 
       {/* 点星星许愿时飘一句 */}
-      <div
-        style={{
-          position: 'absolute',
-          top: compact ? 96 : 120,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 12,
-          padding: '8px 18px',
-          border: '1px solid rgba(255, 210, 122, 0.3)',
-          backgroundColor: 'rgba(8, 12, 20, 0.42)',
-          color: '#ffe6b0',
-          fontSize: compact ? 11 : 13,
-          letterSpacing: 3,
-          fontFamily: '"Songti SC", "Noto Serif SC", serif',
-          opacity: wishText ? 1 : 0,
-          transition: 'opacity 0.6s ease',
-          pointerEvents: 'none',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {wishText}
-      </div>
+      <div className={`wish-toast ${wishText ? 'is-visible' : ''}`}>{wishText}</div>
 
-      {/* 左下角信息 */}
-      <div style={{ position: 'absolute', bottom: compact ? 78 : 34, left: compact ? 20 : 42, zIndex: 10, display: 'flex', gap: compact ? 18 : 34, userSelect: 'none' }}>
-        <div>
-          <p style={{ margin: '0 0 4px', fontSize: 9, letterSpacing: 3, color: 'rgba(215, 228, 255, 0.4)', fontFamily: 'system-ui, sans-serif' }}>
-            FOLIAGE
-          </p>
-          <p style={{ margin: 0, fontSize: 20, color: '#8fd9b0', fontFamily: 'system-ui, sans-serif' }}>
-            {(CONFIG.counts.foliage / 1000).toFixed(0)}K
-            <span style={{ fontSize: 9, marginLeft: 6, color: 'rgba(215, 228, 255, 0.35)' }}>NEEDLES</span>
-          </p>
+      {/* 底部三栏响应式 HUD：不随屏幕缩窄而相互遮挡 */}
+      <footer className="hud-bottom">
+        <div className="hud-metrics">
+          <div className="metric-item">
+            <p className="metric-label">FOLIAGE</p>
+            <p className="metric-value" style={{ color: '#8fd9b0' }}>
+              {(CONFIG.counts.foliage / 1000).toFixed(0)}K
+              <span className="metric-unit">NEEDLES</span>
+            </p>
+          </div>
+          <div className="metric-divider" />
+          <div className="metric-item">
+            <p className="metric-label">SNOWFLAKES</p>
+            <p className="metric-value" style={{ color: CONFIG.colors.snow }}>
+              {(CONFIG.counts.snow / 1000).toFixed(0)}K
+              <span className="metric-unit">FALLING</span>
+            </p>
+          </div>
         </div>
-        <div>
-          <p style={{ margin: '0 0 4px', fontSize: 9, letterSpacing: 3, color: 'rgba(215, 228, 255, 0.4)', fontFamily: 'system-ui, sans-serif' }}>
-            SNOWFLAKES
-          </p>
-          <p style={{ margin: 0, fontSize: 20, color: CONFIG.colors.snow, fontFamily: 'system-ui, sans-serif' }}>
-            {(CONFIG.counts.snow / 1000).toFixed(0)}K
-            <span style={{ fontSize: 9, marginLeft: 6, color: 'rgba(215, 228, 255, 0.35)' }}>FALLING</span>
-          </p>
+
+        <div className="hud-hint-wrap">
+          <div className="hud-hint">
+            {isError
+              ? aiStatus.includes('内置窗口')
+                ? '内置浏览器禁用了摄像头 · 可用鼠标拖拽旋转、滚轮缩放、点金星许愿'
+                : aiStatus.includes('https')
+                  ? '摄像头需 https 或 localhost · 当前仍可用鼠标拖拽旋转、点金星许愿'
+                  : '允许摄像头权限后点击右上角重试 · 亦可用鼠标拖拽旋转、点金星许愿'
+              : '握拳聚合 · 张掌散开 · 移掌旋转 · 鼠标拖拽/滚轮 · 点金星许愿'}
+          </div>
         </div>
-      </div>
 
-      {/* 右下角按钮 */}
-      <div style={{ position: 'absolute', bottom: compact ? 22 : 34, right: compact ? 20 : 42, zIndex: 10, display: 'flex', gap: compact ? 8 : 10 }}>
-        <button
-          onClick={() => setDebugMode((value) => !value)}
-          style={{
-            padding: compact ? '10px 10px' : '11px 14px',
-            backgroundColor: debugMode ? 'rgba(255, 210, 122, 0.9)' : 'rgba(8, 12, 20, 0.55)',
-            border: '1px solid rgba(255, 210, 122, 0.45)',
-            borderRadius: 2,
-            color: debugMode ? '#08100a' : 'rgba(255, 210, 122, 0.85)',
-            fontFamily: 'system-ui, sans-serif',
-            fontSize: 11,
-            letterSpacing: 2,
-            cursor: 'pointer',
-            backdropFilter: 'blur(6px)',
-          }}
-        >
-          {debugMode ? 'HIDE DEBUG' : 'DEBUG'}
-        </button>
-        <button
-          onClick={() => setSceneState((current) => (current === 'FORMED' ? 'CHAOS' : 'FORMED'))}
-          style={{
-            padding: compact ? '10px 16px' : '11px 26px',
-            backgroundColor: 'rgba(8, 12, 20, 0.55)',
-            border: '1px solid rgba(255, 210, 122, 0.45)',
-            borderRadius: 2,
-            color: 'rgba(255, 210, 122, 0.95)',
-            fontFamily: 'system-ui, sans-serif',
-            fontSize: 11,
-            letterSpacing: 3,
-            cursor: 'pointer',
-            backdropFilter: 'blur(6px)',
-          }}
-        >
-          {sceneState === 'FORMED' ? 'DISPENSE' : 'ASSEMBLE'}
-        </button>
-      </div>
-
-      {/* 手势提示 */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 24,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 10,
-          fontSize: 11,
-          letterSpacing: 2,
-          color: 'rgba(226, 236, 255, 0.78)',
-          background: 'rgba(4, 6, 12, 0.55)',
-          border: '1px solid rgba(180, 205, 255, 0.14)',
-          borderRadius: 999,
-          padding: '7px 16px',
-          backdropFilter: 'blur(6px)',
-          textShadow: '0 1px 6px rgba(0, 0, 0, 0.8)',
-          fontFamily: 'system-ui, sans-serif',
-          userSelect: 'none',
-          maxWidth: '88vw',
-          textAlign: 'center',
-          lineHeight: 1.7,
-          display: 'block',
-        }}
-      >
-        {isError
-          ? aiStatus.includes('内置窗口')
-            ? '这个窗口的浏览器不允许摄像头 · 请用 Chrome / Edge 打开 http://127.0.0.1:8147/'
-            : aiStatus.includes('https')
-              ? '摄像头只给 https 或 localhost · 换成 http://127.0.0.1:8147/ 再试'
-              : '地址栏左侧图标 → 摄像头 → 允许，然后点右上角状态重试'
-          : '握拳 → 聚合 · 张开手掌 → 散开 · 移动手掌 → 转动视角'}
-      </div>
-
-      {/* AI 状态：出错时可以点一下重开摄像头 */}
-      <div
-        onClick={() => isError && setAiRetry((value) => value + 1)}
-        title={isError ? '点一下重新申请摄像头' : '手势识别状态'}
-        style={{
-          position: 'absolute',
-          top: compact ? 22 : 26,
-          right: compact ? 20 : 42,
-          zIndex: 10,
-          fontSize: 9,
-          letterSpacing: 2,
-          padding: '5px 9px',
-          borderRadius: 2,
-          background: 'rgba(8, 12, 20, 0.5)',
-          color: isError ? '#ff7d76' : 'rgba(215, 228, 255, 0.45)',
-          fontFamily: 'ui-monospace, monospace',
-          maxWidth: compact ? '48vw' : 'none',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          cursor: isError ? 'pointer' : 'default',
-          border: isError ? '1px solid rgba(255, 125, 118, 0.35)' : '1px solid transparent',
-        }}
-      >
-        {aiStatus}
-        {isError ? '  ↻' : ''}
-      </div>
+        <div className="hud-actions">
+          <button
+            type="button"
+            className={`hud-btn ${debugMode ? 'is-active' : ''}`}
+            onClick={() => setDebugMode((value) => !value)}
+          >
+            {debugMode ? 'HIDE DEBUG' : 'DEBUG'}
+          </button>
+          <button
+            type="button"
+            className="hud-btn is-primary"
+            onClick={() => setSceneState((current) => (current === 'FORMED' ? 'CHAOS' : 'FORMED'))}
+          >
+            {sceneState === 'FORMED' ? 'DISPERSE' : 'ASSEMBLE'}
+          </button>
+        </div>
+      </footer>
     </div>
   );
 }
