@@ -1662,9 +1662,15 @@ export default function SnowyChristmasTree() {
 
   // 挂载即起算：没有 1.5s 空等（INTRO.mode = 'off' 时直接静帧，供截图验收）
   useEffect(() => {
-    if (INTRO.mode === 'off' || !INTRO.auto) {
+    if (INTRO.mode === 'off') {
       igniteRef.current = 1;
       setSceneState('FORMED');
+      return;
+    }
+    if (!INTRO.auto) {
+      // 不自动播：首屏停在散开的粒子云，握拳（或点 ASSEMBLE）再从星尘聚成树
+      igniteRef.current = 0;
+      setSceneState('CHAOS');
       return;
     }
     igniteRef.current = 0.0001;
