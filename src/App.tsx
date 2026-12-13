@@ -60,7 +60,9 @@ const STAR_LOCAL_Y = CONFIG.tree.height / 2 + 1.6;
 // ---------------------------------------------------------------------------
 const INTRO = {
   mode: 'fast' as 'fast' | 'ceremony' | 'off',
-  auto: true,
+  // 默认不自动播：刷新后是已定格的树（CONFIGURED），要手动 DISPERSE → ASSEMBLE 才重放四拍。
+  // 想要「打开即播」把这里改成 true。
+  auto: false,
   fast: { total: 1.8, pulse: 0.6, ignite: 0.2, recon: 1.0 },
   ceremony: { total: 2.6, pulse: 0.9, ignite: 0.2, recon: 1.1 },
 };

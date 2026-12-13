@@ -106,7 +106,7 @@ src/App.tsx        整个场景：树 / 雪 / 灯 / 星 / 手势
 ```ts
 const INTRO = {
   mode: 'fast' as 'fast' | 'ceremony' | 'off', // 默认快版；切 'ceremony' 是 2.6s 仪式版；'off' 直接静帧
-  auto: true,                                  // 刷新后自动播；false 则停在散开态等 ASSEMBLE
+  auto: false,                                 // 默认不自动播：刷新后是已定格的树，DISPERSE → ASSEMBLE 才重放；想要打开即播改 true
   fast: { total: 1.8, pulse: 0.6, ignite: 0.2, recon: 1.0 },
   ceremony: { total: 2.6, pulse: 0.9, ignite: 0.2, recon: 1.1 },
 };
