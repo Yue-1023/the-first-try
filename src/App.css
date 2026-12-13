@@ -416,6 +416,19 @@ canvas {
   transform: scaleX(-1);
 }
 
+/* 渲染帧率读数：和面板头同一套等宽字，坐在画面下面 */
+.debug-panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-top: 1px solid rgba(255, 210, 122, 0.16);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: rgba(255, 210, 122, 0.82);
+}
+
 /* Tablet / Medium Viewport (700px - 1080px): Hint pill stacks cleanly above bottom row */
 @media (max-width: 1080px) {
   .hud-bottom {

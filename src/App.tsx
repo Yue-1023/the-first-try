@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect, Suspense } from 'react';
+import { useState, useMemo, useRef, useEffect, memo, Suspense } from 'react';
 import './App.css';
 import { Canvas, useFrame, useThree, extend } from '@react-three/fiber';
 import {
@@ -296,7 +296,7 @@ const TreePointsMaterial = shaderMaterial(
       if (d > 0.5) discard;
 
       float edge = smoothstep(0.5, 0.12, d);
-      vec3 green = mix(uColor * 0.78, uColor * 1.85, vTint);
+      vec3 green = mix(uColor * 0.84, uColor * 1.98, vTint);
       // 枝梢先吃雪：越外侧越白
       vec3 col = mix(green, uSnowColor, vSnow * 0.2);
       col += vec3(0.12, 0.19, 0.26) * vTwinkle * 0.4;
@@ -813,10 +813,10 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
           float flow = 0.55 + 0.45 * sin(vUvRibbon.x * 46.0 - uTime * 2.6);
           float lit = 1.0 - smoothstep(uPulse, uPulse + 0.045, vUvRibbon.x);
           float core = edge * (0.45 + 0.55 * flow);
-          vec3 col = mix(uColorA, uColorB, edge * 0.85);
+          vec3 col = mix(uColorA, uColorB, edge * 0.55);
           float alpha = edge * lit * (0.5 + 0.5 * flow);
           // 整体压一档亮度，把针叶从光带的白里让出来
-          gl_FragColor = vec4(col * core * (0.55 + 1.2 * lit) * 0.72, alpha * 0.78);
+          gl_FragColor = vec4(col * core * (0.55 + 1.15 * lit) * 0.66, alpha * 0.8);
         }
       `,
     });
@@ -1738,6 +1738,7 @@ const GestureController = ({
           <span>MIRRORED</span>
         </div>
         <canvas ref={canvasRef} className="debug-canvas" />
+        <RenderFpsBadge />
       </div>
     </>
   );
@@ -1765,6 +1766,45 @@ const ResponsiveFov = () => {
 
   return null;
 };
+
+// ---------------------------------------------------------------------------
+// 渲染帧率读数（只给 DEBUG 面板看，用来和识别帧率对照）
+// 计数放在 Canvas 内部，数的就是场景真正渲染了多少帧
+// ---------------------------------------------------------------------------
+const renderFps = { value: 0 };
+
+const RenderFpsCounter = memo(() => {
+  const frames = useRef(0);
+  const since = useRef(0);
+
+  useFrame(({ clock }) => {
+    frames.current += 1;
+    const now = clock.elapsedTime;
+    if (now - since.current >= 1) {
+      renderFps.value = Math.round(frames.current / (now - since.current));
+      frames.current = 0;
+      since.current = now;
+    }
+  });
+
+  return null;
+});
+
+const RenderFpsBadge = memo(() => {
+  const [fps, setFps] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setFps(renderFps.value), 500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  return (
+    <div className="debug-panel-footer">
+      <span>RENDER</span>
+      <span>{fps} FPS</span>
+    </div>
+  );
+});
 
 // ---------------------------------------------------------------------------
 // 应用入口
@@ -1853,6 +1893,7 @@ export default function SnowyChristmasTree() {
           gl={{ antialias: true, toneMapping: THREE.ReinhardToneMapping, toneMappingExposure: 1.05 }}
         >
           <ResponsiveFov />
+          <RenderFpsCounter />
           <Experience
             sceneState={sceneState}
             ignite={igniteRef}
