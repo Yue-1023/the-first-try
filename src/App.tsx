@@ -51,6 +51,39 @@ const CONFIG = {
   tree: { height: 22, radius: 9 },
 };
 
+// 树顶星的位置（局部坐标；外层 <group position={[0,-6,0]}> 所以世界 y 是 6.6）
+const STAR_LOCAL_Y = CONFIG.tree.height / 2 + 1.6;
+
+// ---------------------------------------------------------------------------
+// 开场四拍：跑光 → 星点火 → 由星重构 → 静帧
+// 时间单位是秒；fast 是默认快版，ceremony 是仪式版，off 直接静帧（截图验收用）
+// ---------------------------------------------------------------------------
+const INTRO = {
+  mode: 'fast' as 'fast' | 'ceremony' | 'off',
+  auto: true,
+  fast: { total: 1.8, pulse: 0.6, ignite: 0.2, recon: 1.0 },
+  ceremony: { total: 2.6, pulse: 0.9, ignite: 0.2, recon: 1.1 },
+};
+
+// 把秒数归一成 0–1 的相位：跑光结束、点火结束
+const INTRO_PLAN = (() => {
+  const plan = INTRO.mode === 'ceremony' ? INTRO.ceremony : INTRO.fast;
+  return {
+    total: plan.total,
+    pulseEnd: plan.pulse / plan.total,
+    igniteEnd: (plan.pulse + plan.ignite) / plan.total,
+  };
+})();
+
+// 验收抓帧用：?introFreeze=0.33 把四拍定格在那一刻（不带参数时完全不影响运行）
+const INTRO_FREEZE: number | null = (() => {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('introFreeze');
+  if (raw === null) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : null;
+})();
+
 const rnd = (n: number) => (Math.random() - 0.5) * n;
 
 // ---------------------------------------------------------------------------
@@ -189,7 +222,10 @@ const TreePointsMaterial = shaderMaterial(
         sin(uTime * 0.7 + position.z * 1.5)
       ) * 0.32;
 
-      float t = cubicInOut(uProgress);
+      // 每根针叶按目标高度排一个延迟：树顶先长出来，树脚最后落位
+      float h01 = clamp((aTargetPos.y + 13.0) / 26.0, 0.0, 1.0);
+      float delay = h01 * 0.62;
+      float t = smoothstep(delay, delay + 0.30, uProgress);
       // 松手那一刻，散开的粒子先被吸向手掌的位置，再炸开成树
       vec3 chaos = position + drift;
       chaos = mix(chaos, uOrigin, uGather);
@@ -370,10 +406,10 @@ type FoliageMaterialHandle = PointsMaterialHandle & {
 };
 
 const Foliage = ({
-  state,
+  ignite,
   gatherRef,
 }: {
-  state: SceneState;
+  ignite: { current: number };
   gatherRef: { current: GatherState };
 }) => {
   const materialRef = useRef<FoliageMaterialHandle | null>(null);
@@ -413,7 +449,9 @@ const Foliage = ({
     const m = materialRef.current;
     if (!m) return;
     m.uTime = rootState.clock.elapsedTime;
-    m.uProgress = MathUtils.damp(m.uProgress, state === 'FORMED' ? 1 : 0, 1.4, delta);
+    // 显式时间轴：点火结束才开始长树，时长可测（不用 damp 的指数逼近）
+    const recon = (ignite.current - INTRO_PLAN.igniteEnd) / Math.max(1 - INTRO_PLAN.igniteEnd, 0.001);
+    m.uProgress = MathUtils.clamp(recon, 0, 1);
 
     // 手势汇聚：手一握，粒子先被吸到手掌那一侧，再散回球体
     const gather = gatherRef.current;
@@ -452,7 +490,7 @@ const Foliage = ({
 // ---------------------------------------------------------------------------
 // 枝头积雪：贴着树面的一层白色粒子
 // ---------------------------------------------------------------------------
-const SnowDust = ({ state }: { state: SceneState }) => {
+const SnowDust = ({ ignite }: { ignite: { current: number } }) => {
   const materialRef = useRef<PointsMaterialHandle | null>(null);
 
   const { positions, targetPositions, randoms } = useMemo(() => {
@@ -483,11 +521,12 @@ const SnowDust = ({ state }: { state: SceneState }) => {
     return { positions, targetPositions, randoms };
   }, []);
 
-  useFrame((rootState, delta) => {
+  useFrame((rootState) => {
     const m = materialRef.current;
     if (!m) return;
     m.uTime = rootState.clock.elapsedTime;
-    m.uProgress = MathUtils.damp(m.uProgress, state === 'FORMED' ? 1 : 0, 1.2, delta);
+    const recon = (ignite.current - INTRO_PLAN.igniteEnd) / Math.max(1 - INTRO_PLAN.igniteEnd, 0.001);
+    m.uProgress = MathUtils.clamp(recon, 0, 1);
   });
 
   return (
@@ -517,7 +556,7 @@ const RIBBON_A_GEO = new THREE.BoxGeometry(0.8, 0.8, 0.1);
 const RIBBON_B_GEO = new THREE.BoxGeometry(0.8, 0.1, 0.8);
 const BOW_GEO = new THREE.TorusGeometry(0.14, 0.05, 8, 18);
 
-const ChristmasElements = ({ state }: { state: SceneState }) => {
+const ChristmasElements = ({ ignite }: { ignite: { current: number } }) => {
   const groupRef = useRef<THREE.Group>(null);
 
   const items = useMemo(
@@ -555,15 +594,17 @@ const ChristmasElements = ({ state }: { state: SceneState }) => {
     const group = groupRef.current;
     if (!group) return;
 
-    const formed = state === 'FORMED';
+    // 礼物最后落位：重构走完 45% 之后才开始出现
+    const elemStart = INTRO_PLAN.igniteEnd + (1 - INTRO_PLAN.igniteEnd) * 0.45;
+    const reveal = MathUtils.clamp((ignite.current - elemStart) / Math.max(1 - elemStart, 0.001), 0, 1);
     const time = rootState.clock.elapsedTime;
 
     group.children.forEach((child, i) => {
       const item = items[i];
-      item.currentPos.lerp(formed ? item.targetPos : item.chaosPos, Math.min(1, delta * 1.5));
-      child.position.copy(item.currentPos);
-      child.rotation.y += delta * (formed ? 0.35 : 1.6) * item.speed;
-      child.rotation.x = formed ? Math.sin(time * 0.5 + item.phase) * 0.15 : child.rotation.x + delta * item.speed;
+      child.position.lerpVectors(item.chaosPos, item.targetPos, reveal);
+      child.rotation.y += delta * (0.35 + (1 - reveal) * 1.25) * item.speed;
+      child.rotation.x =
+        reveal > 0.5 ? Math.sin(time * 0.5 + item.phase) * 0.15 : child.rotation.x + delta * item.speed;
     });
   });
 
@@ -634,8 +675,38 @@ const buildStrand = (index: number, count: number) => {
   return points;
 };
 
-const FairyLights = ({ state, ghost = false }: { state: SceneState; ghost?: boolean }) => {
+const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; ghost?: boolean }) => {
   const groupRef = useRef<THREE.Group>(null);
+
+  // 电线材质：在标准材质上注入一道跑光，保留原本的金属反射（不换材质类）
+  const wireUniforms = useRef({ uPulse: { value: 0 } });
+  const wireMaterial = useMemo(() => {
+    const material = new THREE.MeshStandardMaterial({
+      color: '#39435a',
+      emissive: '#2a1c0c',
+      emissiveIntensity: 0.5,
+      roughness: 0.5,
+      metalness: 0.5,
+      transparent: true,
+      opacity: 0.62,
+    });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uPulse = wireUniforms.current.uPulse;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vUvWire;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvUvWire = uv;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uPulse;\nvarying vec2 vUvWire;')
+        .replace(
+          '#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\n' +
+            'float wireLit = 1.0 - smoothstep(uPulse, uPulse + 0.06, vUvWire.x);\n' +
+            'totalEmissiveRadiance += vec3(1.0, 0.62, 0.28) * wireLit * mix(0.5, 1.6, 1.0 - smoothstep(0.8, 1.0, uPulse));\n' +
+            'diffuseColor.rgb *= mix(0.35, 1.0, wireLit);'
+        );
+    };
+    return material;
+  }, []);
 
   const { items, wireGeometries } = useMemo(() => {
     const perStrand = Math.round(CONFIG.counts.lights / LIGHT_STRANDS);
@@ -678,40 +749,38 @@ const FairyLights = ({ state, ghost = false }: { state: SceneState; ghost?: bool
   }, []);
 
   const wireRef = useRef<THREE.Group>(null);
-  const revealRef = useRef(0);
 
   useFrame((rootState, delta) => {
     const group = groupRef.current;
     if (!group) return;
 
-    const formed = state === 'FORMED';
+    const t = ignite.current;
     const time = rootState.clock.elapsedTime;
+    // 第一拍：光沿电线从树脚跑到树顶
+    const pulse = MathUtils.clamp(t / Math.max(INTRO_PLAN.pulseEnd, 0.001), 0, 1);
+    wireUniforms.current.uPulse.value = pulse;
+    // 光走过的位置以上，灯珠还没亮
+    const pulseHeight = MathUtils.lerp(-13, 13, pulse);
+    const lit = t > 0.0001;
 
-    // 电线跟灯珠同一个进度：散开时线也一起淡掉，不让它悬在空里
-    revealRef.current = MathUtils.damp(revealRef.current, formed ? 1 : 0, 2.2, delta);
-    const reveal = revealRef.current;
     wireRef.current?.children.forEach((child) => {
       const mesh = child as THREE.Mesh;
-      mesh.visible = reveal > 0.015;
-      const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (mat) {
-        mat.opacity = reveal * 0.45;
-        mat.depthWrite = reveal > 0.75;
-      }
+      mesh.visible = lit;
     });
 
     group.children.forEach((child, i) => {
       const item = items[i];
-      item.currentPos.lerp(formed ? item.targetPos : item.chaosPos, Math.min(1, delta * 1.8));
+      item.currentPos.lerp(lit ? item.targetPos : item.chaosPos, Math.min(1, delta * 6));
 
       const mesh = child as THREE.Mesh;
       mesh.position.copy(item.currentPos);
 
+      // 灯珠只亮到光走过的位置，之后各自慢呼吸
+      const on = item.targetPos.y <= pulseHeight ? 1 : 0;
       const wave = (Math.sin(time * item.speed + item.timeOffset) + 1) / 2;
-      // 再叠一道自下而上的追赶波，灯会像水流一样往树顶跑
       const chase = Math.max(0, Math.sin(time * 1.9 - item.targetPos.y * 0.7));
       const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (mat) mat.emissiveIntensity = formed ? 0.55 + wave * 1.2 + chase * chase * 1.6 : 0;
+      if (mat) mat.emissiveIntensity = on * (0.42 + wave * 1.1 + chase * chase * 1.5);
     });
   });
 
@@ -720,17 +789,7 @@ const FairyLights = ({ state, ghost = false }: { state: SceneState; ghost?: bool
       {!ghost && (
         <group ref={wireRef}>
           {wireGeometries.map((geometry, i) => (
-            <mesh key={`wire-${i}`} geometry={geometry}>
-              <meshStandardMaterial
-                color="#39435a"
-                emissive="#2a1c0c"
-                emissiveIntensity={0.5}
-                roughness={0.5}
-                metalness={0.5}
-                transparent
-                opacity={0}
-              />
-            </mesh>
+            <mesh key={`wire-${i}`} geometry={geometry} material={wireMaterial} />
           ))}
         </group>
       )}
@@ -755,8 +814,9 @@ const FairyLights = ({ state, ghost = false }: { state: SceneState; ghost?: bool
 // ---------------------------------------------------------------------------
 // 树顶金星
 // ---------------------------------------------------------------------------
-const TopStar = ({ state, onWish }: { state: SceneState; onWish: () => void }) => {
+const TopStar = ({ ignite, onWish }: { ignite: { current: number }; onWish: () => void }) => {
   const groupRef = useRef<THREE.Group>(null);
+  const starMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   const starGeometry = useMemo(() => {
     const shape = new THREE.Shape();
@@ -807,13 +867,22 @@ const TopStar = ({ state, onWish }: { state: SceneState; onWish: () => void }) =
     // 星是扁的，让它始终朝向镜头，再叠一点点缓慢摆动，避免某一瞬间看成一根金条
     group.lookAt(rootState.camera.position);
     group.rotation.z = Math.sin(rootState.clock.elapsedTime * 0.6) * 0.12;
-    const target = state === 'FORMED' ? 1 : 0;
+    // 第二拍：光到顶，星亮到过曝，缩放再回弹一次
+    const t = ignite.current;
+    const k = MathUtils.clamp(
+      (t - INTRO_PLAN.pulseEnd) / Math.max(INTRO_PLAN.igniteEnd - INTRO_PLAN.pulseEnd, 0.001),
+      0,
+      1
+    );
+    const on = t >= INTRO_PLAN.pulseEnd ? 1 : 0;
+    const s = on * (1 + 0.15 * Math.sin(Math.PI * k));
     // delta 可能因切后台/掉帧变大，lerp 的 t 必须夹住，否则会放大到离谱
-    group.scale.lerp(new THREE.Vector3(target, target, target), Math.min(1, delta * 3));
+    group.scale.lerp(new THREE.Vector3(s, s, s), Math.min(1, delta * 8));
+    if (starMatRef.current) starMatRef.current.emissiveIntensity = 1.5 + Math.sin(Math.PI * k) * 1.6;
   });
 
   return (
-    <group ref={groupRef} position={[0, CONFIG.tree.height / 2 + 1.6, 0]}>
+    <group ref={groupRef} position={[0, STAR_LOCAL_Y, 0]}>
       <Float speed={1.6} rotationIntensity={0.15} floatIntensity={0.25}>
         <mesh
           geometry={starGeometry}
@@ -829,6 +898,7 @@ const TopStar = ({ state, onWish }: { state: SceneState; onWish: () => void }) =
           }}
         >
           <meshStandardMaterial
+            ref={starMatRef}
             color={CONFIG.colors.gold}
             emissive={CONFIG.colors.gold}
             emissiveIntensity={1.5}
@@ -1036,8 +1106,11 @@ const Backdrop = () => {
 // ---------------------------------------------------------------------------
 // 点一下树顶的金星，许个愿：金色粒子从星下炸开
 // ---------------------------------------------------------------------------
-const WishBurst = ({ trigger }: { trigger: number }) => {
-  const uniforms = useMemo(() => ({ uAge: { value: 99 } }), []);
+const WishBurst = ({ trigger, duration = 3 }: { trigger: number; duration?: number }) => {
+  const uniforms = useMemo(
+    () => ({ uAge: { value: 99 }, uDuration: { value: duration } }),
+    [duration]
+  );
 
   const { zeros, dirs, speeds } = useMemo(() => {
     const count = 320;
@@ -1060,11 +1133,11 @@ const WishBurst = ({ trigger }: { trigger: number }) => {
   }, [trigger, uniforms]);
 
   useFrame((_, delta) => {
-    if (uniforms.uAge.value < 3) uniforms.uAge.value += delta;
+    if (uniforms.uAge.value < uniforms.uDuration.value) uniforms.uAge.value += delta;
   });
 
   return (
-    <points position={[0, CONFIG.tree.height / 2 + 1.6, 0]}>
+    <points position={[0, STAR_LOCAL_Y, 0]}>
       <bufferGeometry>
         <bufferAttribute attach="attributes-position" args={[zeros, 3]} />
         <bufferAttribute attach="attributes-aDir" args={[dirs, 3]} />
@@ -1077,6 +1150,7 @@ const WishBurst = ({ trigger }: { trigger: number }) => {
         blending={THREE.AdditiveBlending}
         vertexShader={/* glsl */ `
           uniform float uAge;
+          uniform float uDuration;
           attribute vec3 aDir;
           attribute float aSpeed;
 
@@ -1084,14 +1158,16 @@ const WishBurst = ({ trigger }: { trigger: number }) => {
 
           void main() {
             float age = max(uAge, 0.0);
+            // 归一化年龄：点火那一次只有 0.8s，点星仍是 3s
+            float k = clamp(age / max(uDuration, 0.001), 0.0, 1.0);
             vec3 p = aDir * aSpeed * age * (1.0 - age * 0.16);
             p.y -= 2.4 * age * age;
 
             vec4 mv = modelViewMatrix * vec4(p, 1.0);
-            gl_PointSize = (46.0 / -mv.z) * (1.0 - smoothstep(1.2, 2.6, age));
+            gl_PointSize = (46.0 / -mv.z) * (1.0 - smoothstep(0.4, 0.95, k));
             gl_Position = projectionMatrix * mv;
 
-            vAlpha = 1.0 - smoothstep(0.6, 2.6, age);
+            vAlpha = 1.0 - smoothstep(0.22, 0.95, k);
           }
         `}
         fragmentShader={/* glsl */ `
@@ -1111,10 +1187,50 @@ const WishBurst = ({ trigger }: { trigger: number }) => {
 };
 
 // ---------------------------------------------------------------------------
+// 点火那一爆：光到顶时，复用许愿粒子炸一圈（独立实例，不抢点星的触发）
+// ---------------------------------------------------------------------------
+const IgniteBurst = ({ ignite }: { ignite: { current: number } }) => {
+  const [trigger, setTrigger] = useState(0);
+  const fired = useRef(false);
+
+  useFrame(() => {
+    const t = ignite.current;
+    if (t >= INTRO_PLAN.pulseEnd && !fired.current) {
+      fired.current = true;
+      setTrigger((value) => value + 1);
+    }
+    if (t <= 0.0001 && fired.current) fired.current = false;
+  });
+
+  return <WishBurst trigger={trigger} duration={0.8} />;
+};
+
+// ---------------------------------------------------------------------------
+// 时间轴：唯一时钟，0→1 走完整段四拍
+// ---------------------------------------------------------------------------
+const IntroClock = ({ ignite }: { ignite: { current: number } }) => {
+  useFrame((_, delta) => {
+    // 验收抓帧用：?introFreeze=0.33 把四拍定格在那一刻，方便逐帧截图
+    if (INTRO_FREEZE !== null) {
+      ignite.current = INTRO_FREEZE;
+      return;
+    }
+    if (ignite.current <= 0 || ignite.current >= 1) return;
+    // 首帧/切后台回来时 delta 可能是好几秒，不夹住的话四拍会被一步跳过，
+    // 慢机器上等于没有开场动画。夹到 50ms，保证每一拍都真的被画出来。
+    const dt = Math.min(delta, 0.05);
+    ignite.current = Math.min(1, ignite.current + dt / INTRO_PLAN.total);
+  });
+
+  return null;
+};
+
+// ---------------------------------------------------------------------------
 // 主场景
 // ---------------------------------------------------------------------------
 const Experience = ({
   sceneState,
+  ignite,
   speedRef,
   gatherRef,
   wishKey,
@@ -1122,6 +1238,7 @@ const Experience = ({
   compact,
 }: {
   sceneState: SceneState;
+  ignite: { current: number };
   speedRef: { current: number };
   gatherRef: { current: GatherState };
   wishKey: number;
@@ -1141,6 +1258,7 @@ const Experience = ({
   return (
     <>
       <PerspectiveCamera makeDefault position={[0, 3, 42]} fov={42} />
+      <IntroClock ignite={ignite} />
       <OrbitControls
         ref={controlsRef}
         target={[0, -3, 0]}
@@ -1167,21 +1285,22 @@ const Experience = ({
       <pointLight position={[0, -14, 18]} intensity={26} color="#ffffff" distance={80} />
 
       <group position={[0, -6, 0]}>
-        <Foliage state={sceneState} gatherRef={gatherRef} />
-        <SnowDust state={sceneState} />
+        <Foliage ignite={ignite} gatherRef={gatherRef} />
+        <SnowDust ignite={ignite} />
         <Suspense fallback={null}>
-          <ChristmasElements state={sceneState} />
-          <FairyLights state={sceneState} />
+          <ChristmasElements ignite={ignite} />
+          <FairyLights ignite={ignite} />
           {/* 灯串沿地面镜像下去，压暗，透过雪地柔光当"倒影"用；手机上省掉 */}
           {!compact && (
             <group position={[0, -24.8, 0]} scale={[1, -1, 1]}>
-              <FairyLights state={sceneState} ghost />
+              <FairyLights ignite={ignite} ghost />
             </group>
           )}
-          <TopStar state={sceneState} onWish={onWish} />
+          <TopStar ignite={ignite} onWish={onWish} />
         </Suspense>
         <Sparkles count={220} scale={44} size={4} speed={0.9} opacity={0.45} color={CONFIG.colors.snow} />
         <WishBurst trigger={wishKey} />
+        <IgniteBurst ignite={ignite} />
       </group>
 
       <Updraft />
@@ -1494,8 +1613,9 @@ const ResponsiveFov = () => {
 // 应用入口
 // ---------------------------------------------------------------------------
 export default function SnowyChristmasTree() {
-  // 开场先散开成粒子云，一秒半后再聚成树——这一下是整段动效的主角
+  // 开场先散开成粒子云，四拍动效由 ignite 这一个时钟推进（见 INTRO）
   const [sceneState, setSceneState] = useState<SceneState>('CHAOS');
+  const igniteRef = useRef(0);
   const [aiStatus, setAiStatus] = useState('AI STANDBY');
   const [debugMode, setDebugMode] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -1510,14 +1630,19 @@ export default function SnowyChristmasTree() {
   const [wishText, setWishText] = useState('');
 
   const handleGesture = (next: SceneState, hand: { x: number; y: number }) => {
-    setSceneState(next);
     if (next === 'FORMED') {
+      // 每次重放都从头走四拍
+      igniteRef.current = 0.0001;
+      setSceneState('FORMED');
       gatherRef.current = {
         x: (0.5 - hand.x) * 16,
         y: 8 - hand.y * 14,
         z: 6,
         strength: 1,
       };
+    } else {
+      igniteRef.current = 0;
+      setSceneState('CHAOS');
     }
   };
 
@@ -1533,9 +1658,15 @@ export default function SnowyChristmasTree() {
   // 组件卸载时把还没走完的 toast 计时器清掉，避免 setState on unmounted
   useEffect(() => () => window.clearTimeout(wishTimer.current), []);
 
+  // 挂载即起算：没有 1.5s 空等（INTRO.mode = 'off' 时直接静帧，供截图验收）
   useEffect(() => {
-    const timer = window.setTimeout(() => setSceneState('FORMED'), 1500);
-    return () => window.clearTimeout(timer);
+    if (INTRO.mode === 'off' || !INTRO.auto) {
+      igniteRef.current = 1;
+      setSceneState('FORMED');
+      return;
+    }
+    igniteRef.current = 0.0001;
+    setSceneState('FORMED');
   }, []);
 
   useEffect(() => {
@@ -1558,6 +1689,7 @@ export default function SnowyChristmasTree() {
           <ResponsiveFov />
           <Experience
             sceneState={sceneState}
+            ignite={igniteRef}
             speedRef={speedRef}
             gatherRef={gatherRef}
             wishKey={wishKey}
@@ -1653,7 +1785,15 @@ export default function SnowyChristmasTree() {
           <button
             type="button"
             className="hud-btn is-primary"
-            onClick={() => setSceneState((current) => (current === 'FORMED' ? 'CHAOS' : 'FORMED'))}
+            onClick={() => {
+              if (sceneState === 'FORMED') {
+                igniteRef.current = 0;
+                setSceneState('CHAOS');
+              } else {
+                igniteRef.current = 0.0001;
+                setSceneState('FORMED');
+              }
+            }}
           >
             {sceneState === 'FORMED' ? 'DISPERSE' : 'ASSEMBLE'}
           </button>
