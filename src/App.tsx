@@ -88,6 +88,15 @@ const INTRO_SLOW: number = (() => {
   return Number.isFinite(value) && value > 0 ? Math.min(4, Math.max(0.1, value)) : 1;
 })();
 
+// 画质：?dpr=2 手动指定渲染倍率（0.75–3）。不传时按设备像素比走，桌面最高 2 倍
+const DPR_OVERRIDE: number | null = (() => {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('dpr');
+  if (raw === null) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.min(3, Math.max(0.75, value)) : null;
+})();
+
 // 验收抓帧用：?introFreeze=0.33 把四拍定格在那一刻（不带参数时完全不影响运行）
 const INTRO_FREEZE: number | null = (() => {
   if (typeof window === 'undefined') return null;
@@ -198,7 +207,7 @@ const TreePointsMaterial = shaderMaterial(
   {
     uTime: 0,
     uProgress: 0,
-    uSize: 60,
+    uSize: 66,
     uOrigin: new THREE.Vector3(0, 0, 0),
     uGather: 0,
     uColor: new THREE.Color('#2f7f5e'),
@@ -287,11 +296,11 @@ const TreePointsMaterial = shaderMaterial(
       if (d > 0.5) discard;
 
       float edge = smoothstep(0.5, 0.12, d);
-      vec3 green = mix(uColor * 0.62, uColor * 1.55, vTint);
+      vec3 green = mix(uColor * 0.78, uColor * 1.85, vTint);
       // 枝梢先吃雪：越外侧越白
       vec3 col = mix(green, uSnowColor, vSnow * 0.2);
-      col += vec3(0.1, 0.16, 0.22) * vTwinkle * 0.28;
-      gl_FragColor = vec4(col, edge * (0.7 + 0.3 * vMix) * (0.84 + 0.16 * vTwinkle));
+      col += vec3(0.12, 0.19, 0.26) * vTwinkle * 0.4;
+      gl_FragColor = vec4(col, edge * (0.78 + 0.22 * vMix) * (0.9 + 0.1 * vTwinkle));
     }
   `
 );
@@ -806,7 +815,8 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
           float core = edge * (0.45 + 0.55 * flow);
           vec3 col = mix(uColorA, uColorB, edge * 0.85);
           float alpha = edge * lit * (0.5 + 0.5 * flow);
-          gl_FragColor = vec4(col * core * (0.6 + 1.7 * lit), alpha);
+          // 整体压一档亮度，把针叶从光带的白里让出来
+          gl_FragColor = vec4(col * core * (0.55 + 1.2 * lit) * 0.72, alpha * 0.78);
         }
       `,
     });
@@ -1429,12 +1439,12 @@ const Experience = ({
       <Snowfall />
       {compact ? (
         <EffectComposer>
-          <Bloom luminanceThreshold={0.82} luminanceSmoothing={0.25} intensity={0.95} radius={0.7} mipmapBlur />
+          <Bloom luminanceThreshold={0.82} luminanceSmoothing={0.25} intensity={0.8} radius={0.7} mipmapBlur />
           <Vignette eskil={false} offset={0.18} darkness={1.05} />
         </EffectComposer>
       ) : (
         <EffectComposer>
-          <Bloom luminanceThreshold={0.82} luminanceSmoothing={0.25} intensity={0.95} radius={0.7} mipmapBlur />
+          <Bloom luminanceThreshold={0.82} luminanceSmoothing={0.25} intensity={0.8} radius={0.7} mipmapBlur />
           {/* 焦点锁在树上：树是实的，落到镜头前的雪和远处的雪地会虚掉 */}
           <DepthOfField focusDistance={0.021} focalLength={0.045} bokehScale={0.6} height={480} />
           <Vignette eskil={false} offset={0.18} darkness={1.05} />
@@ -1839,7 +1849,7 @@ export default function SnowyChristmasTree() {
     <div style={{ width: '100vw', height: '100vh', background: '#04060c', position: 'relative', overflow: 'hidden' }}>
       <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
         <Canvas
-          dpr={compact ? [1, 1.6] : [1, 2]}
+          dpr={DPR_OVERRIDE ?? (compact ? [1, 1.6] : [1, 2])}
           gl={{ antialias: true, toneMapping: THREE.ReinhardToneMapping, toneMappingExposure: 1.05 }}
         >
           <ResponsiveFov />
