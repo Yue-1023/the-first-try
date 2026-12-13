@@ -116,6 +116,20 @@ const INTRO = {
 - 逐帧验收：地址后面加 `?introFreeze=0.333`（0–1，0.333 约等于 0.6s），四拍会定格在那一刻，不带参数时完全不生效。
 - 两处和原方案不一致、有意为之：① 灯珠是**原地点亮**（不飞向星位再落下）—— 灯串靠电线固定成螺旋，灯珠飞走会显得散架，改成按脉冲扫过逐一通电；② 礼物/彩球/糖果仍是 `ChristmasElements` 原来的 lerp，没有单独为重构计时 —— 它们从散开位置飞回树上，观感上已经够"归位"，再拆一套时序只会增加出错面。
 
+**状态源映射表**（四拍期间每个组件看哪一个源）
+
+| 组件 / 行为 | 看的源 | 说明 |
+| --- | --- | --- |
+| `Foliage` 针叶生长 | `igniteRef` | 按 `aTargetPos.y` 映射 delay，`localT = smoothstep(delay, delay+duration, uProgress)` |
+| `FairyLights` 跑光 + 灯珠通电 | `igniteRef` | 电线 `uPulse`、灯珠 `on = y <= pulseHeight` |
+| `SnowDust` / `ChristmasElements` 落位 | `igniteRef` | 按 ignite 结算淡入与自发光 |
+| `TopStar` 点火脉冲、`IgniteBurst` | `igniteRef` | 脉冲到 1 触发一次爆发（独立实例） |
+| 整体散开 / 聚合、HUD 按钮、手势映射 | `SceneState` | `CHAOS` 散开 / `FORMER` 播放中 / `CONFIGURED` 静帧 |
+| 点金星许愿 `WishBurst` | `wishKey` | 与四拍互不影响（换 key 重放） |
+| 静帧归属 | `igniteRef = 1` + `CONFIGURED` | 两者同时成立才是"定格" |
+
+`DISPERSE` 在 `FORMER` 期间就能点：按下即 `igniteRef = 0`、`SceneState = CHAOS`，所有按 ignite 结算的量回到初始值，不会留下"长了一半的树"或没烧完的星星。
+
 - 摄像头只在 `localhost` 或 `https` 下可用；直接用 `file://` 打开 `dist/index.html` 时，手势会停用，其余效果正常。
 - 右上角胶囊会说明到底卡在哪一层，按它提示做就行：
   - `内置窗口不允许用摄像头` → 页面是在某个客户端（DSH 窗口、微信 / QQ 内置浏览器等）里打开的，这类窗口默认不给摄像头也不弹窗，用 Chrome / Edge 打开 `http://127.0.0.1:8147/` 即可。
