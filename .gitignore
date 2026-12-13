@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# 自签证书（含私钥），不进版本库；换机器重跑 node make-cert.mjs 即可
+certs/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
