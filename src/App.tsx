@@ -77,6 +77,15 @@ const INTRO_PLAN = (() => {
   };
 })();
 
+// 手感调校用：?introSlow=0.3 把四拍放慢到 0.3 倍速，方便看清哪一段不自然（不带参数时 1 倍速）
+const INTRO_SLOW: number = (() => {
+  if (typeof window === 'undefined') return 1;
+  const raw = new URLSearchParams(window.location.search).get('introSlow');
+  if (raw === null) return 1;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? Math.min(4, Math.max(0.1, value)) : 1;
+})();
+
 // 验收抓帧用：?introFreeze=0.33 把四拍定格在那一刻（不带参数时完全不影响运行）
 const INTRO_FREEZE: number | null = (() => {
   if (typeof window === 'undefined') return null;
@@ -224,13 +233,18 @@ const TreePointsMaterial = shaderMaterial(
         sin(uTime * 0.7 + position.z * 1.5)
       ) * 0.32;
 
-      // 每根针叶按目标高度排一个延迟：树顶先长出来，树脚最后落位
-      float h01 = clamp((aTargetPos.y + 13.0) / 26.0, 0.0, 1.0);
-      float delay = h01 * 0.62;
-      float t = smoothstep(delay, delay + 0.30, uProgress);
+      // 每根针叶按目标高度排一个延迟：树脚先亮、一层层往树顶长
+      float h01 = clamp((aTargetPos.y + 11.0) / 22.0, 0.0, 1.0);
+      float delay = pow(h01, 1.15) * 0.66;
+      float t = smoothstep(delay, delay + 0.34, uProgress);
       // 松手那一刻，散开的粒子先被吸向手掌的位置，再炸开成树
       vec3 chaos = position + drift;
       chaos = mix(chaos, uOrigin, uGather);
+      // 盘旋聚拢：越靠下的粒子多绕一点 Y，落位前把角度收回来，别像一坨直着推过去
+      float swirl = (1.9 - h01 * 0.9) * (1.0 - t) * (1.0 - t);
+      float cs = cos(swirl);
+      float sn = sin(swirl);
+      chaos = vec3(chaos.x * cs - chaos.z * sn, chaos.y, chaos.x * sn + chaos.z * cs);
       vec3 p = mix(chaos, aTargetPos + drift * 0.45, t);
 
       // 风：越靠树顶、越靠枝梢摆得越明显
@@ -240,7 +254,7 @@ const TreePointsMaterial = shaderMaterial(
       p.y += sin(uTime * 1.7 + aRandom * 25.0) * 0.055 * t;
 
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
-      gl_PointSize = uSize * aSize * (1.0 + aRandom * 0.35) * (0.55 + 0.45 * t) / -mv.z;
+      gl_PointSize = uSize * aSize * (1.0 + aRandom * 0.35) * (0.35 + 0.65 * t) / -mv.z;
       gl_Position = projectionMatrix * mv;
 
       vMix = t;
@@ -453,7 +467,8 @@ const Foliage = ({
     m.uTime = rootState.clock.elapsedTime;
     // 显式时间轴：点火结束才开始长树，时长可测（不用 damp 的指数逼近）
     const recon = (ignite.current - INTRO_PLAN.igniteEnd) / Math.max(1 - INTRO_PLAN.igniteEnd, 0.001);
-    m.uProgress = MathUtils.clamp(recon, 0, 1);
+    // 起步和收尾都放缓，避免一上来就猛冲、到点又硬停
+    m.uProgress = MathUtils.smoothstep(MathUtils.clamp(recon, 0, 1), 0, 1);
 
     // 手势汇聚：手一握，粒子先被吸到手掌那一侧，再散回球体
     const gather = gatherRef.current;
@@ -603,10 +618,15 @@ const ChristmasElements = ({ ignite }: { ignite: { current: number } }) => {
 
     group.children.forEach((child, i) => {
       const item = items[i];
-      child.position.lerpVectors(item.chaosPos, item.targetPos, reveal);
+      // 落位用 ease-out：最后一下轻轻停住，而不是匀速撞在位置上
+      const ease = 1 - Math.pow(1 - reveal, 3);
+      child.position.lerpVectors(item.chaosPos, item.targetPos, ease);
       child.rotation.y += delta * (0.35 + (1 - reveal) * 1.25) * item.speed;
-      child.rotation.x =
-        reveal > 0.5 ? Math.sin(time * 0.5 + item.phase) * 0.15 : child.rotation.x + delta * item.speed;
+      // 旋转从自由翻滚平滑过渡到轻微呼吸，不再在 reveal=0.5 处硬切
+      const settle = MathUtils.smoothstep(reveal, 0.35, 0.65);
+      const freeSpin = child.rotation.x + delta * item.speed;
+      const breathing = Math.sin(time * 0.5 + item.phase) * 0.15;
+      child.rotation.x = MathUtils.lerp(freeSpin, breathing, settle);
     });
   });
 
@@ -777,12 +797,13 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
       const mesh = child as THREE.Mesh;
       mesh.position.copy(item.currentPos);
 
-      // 灯珠只亮到光走过的位置，之后各自慢呼吸
-      const on = item.targetPos.y <= pulseHeight ? 1 : 0;
-      const wave = (Math.sin(time * item.speed + item.timeOffset) + 1) / 2;
-      const chase = Math.max(0, Math.sin(time * 1.9 - item.targetPos.y * 0.7));
+      // 灯珠只亮到光走过的位置，之后各自慢呼吸（过渡带 1.6 个单位，不再一颗颗硬切）
+      const rawOn = MathUtils.clamp((pulseHeight - item.targetPos.y) / 1.6, 0, 1);
+      const on = MathUtils.smoothstep(rawOn, 0, 1);
+      const wave = (Math.sin(time * item.speed * 0.55 + item.timeOffset) + 1) / 2;
+      const chase = Math.max(0, Math.sin(time * 0.9 - item.targetPos.y * 0.35));
       const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (mat) mat.emissiveIntensity = on * (0.42 + wave * 1.1 + chase * chase * 1.5);
+      if (mat) mat.emissiveIntensity = on * (0.8 + wave * 0.5 + chase * 0.45);
     });
   });
 
@@ -1221,7 +1242,7 @@ const IntroClock = ({ ignite }: { ignite: { current: number } }) => {
     // 首帧/切后台回来时 delta 可能是好几秒，不夹住的话四拍会被一步跳过，
     // 慢机器上等于没有开场动画。夹到 50ms，保证每一拍都真的被画出来。
     const dt = Math.min(delta, 0.05);
-    ignite.current = Math.min(1, ignite.current + dt / INTRO_PLAN.total);
+    ignite.current = Math.min(1, ignite.current + dt / (INTRO_PLAN.total * INTRO_SLOW));
   });
 
   return null;
