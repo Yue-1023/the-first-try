@@ -1386,6 +1386,10 @@ const GestureController = ({
     let lastCategory = '';
     let streak = 0;
     let lastToggle = 0;
+    // 推理帧率：写在状态条上，用来判断是模型没抓到还是阈值太严
+    let inferFrames = 0;
+    let inferFps = 0;
+    let inferStatsAt = 0;
     // 进到「AI READY」的时刻，用来判断摄像头是不是一直没画面
     let readyAt = 0;
 
@@ -1415,6 +1419,13 @@ const GestureController = ({
       const now = performance.now();
       if (now - lastRun < 33) return;
       lastRun = now;
+
+      inferFrames += 1;
+      if (now - inferStatsAt > 900) {
+        inferFps = Math.round((inferFrames * 1000) / (now - inferStatsAt));
+        inferFrames = 0;
+        inferStatsAt = now;
+      }
 
       let results: ReturnType<GestureRecognizer['recognizeForVideo']>;
       try {
@@ -1452,20 +1463,22 @@ const GestureController = ({
       // 掌心位置：既用来轻微带一下视角，也让爆开的粒子先从手掌那边聚拢
       const palm = results.landmarks?.[0]?.[0];
 
-      if (gesture && gesture.score > 0.55 && isPalm) {
+      if (gesture && gesture.score > 0.45 && isPalm) {
         if (gesture.categoryName === lastCategory) streak += 1;
         else {
           lastCategory = gesture.categoryName;
           streak = 1;
         }
-        if (streak >= 2 && nowMs - lastToggle > 400) {
+        if (streak >= 2 && nowMs - lastToggle > 300) {
           lastToggle = nowMs;
           callbacks.current.onGesture(gesture.categoryName === 'Open_Palm' ? 'CHAOS' : 'FORMED', {
             x: palm?.x ?? 0.5,
             y: palm?.y ?? 0.5,
           });
         }
-        status(`DETECTED: ${gesture.categoryName === 'Open_Palm' ? 'OPEN PALM' : 'CLOSED FIST'}`);
+        status(
+          `DETECTED: ${gesture.categoryName === 'Open_Palm' ? 'OPEN PALM' : 'CLOSED FIST'} · ${gesture.score.toFixed(2)} · ${inferFps}fps`,
+        );
       } else {
         streak = 0;
         lastCategory = '';
@@ -1476,13 +1489,13 @@ const GestureController = ({
         const raw = Math.abs(offset) > 0.05 ? -offset * 0.13 : 0;
         smooth += (raw - smooth) * 0.18;
         callbacks.current.onMove(smooth);
-        if (!gesture || gesture.score <= 0.55 || !isPalm) {
+        if (!gesture || gesture.score <= 0.45 || !isPalm) {
           status('AI READY: HAND TRACKED');
         }
       } else {
         smooth *= 0.85;
         callbacks.current.onMove(smooth);
-        status('AI READY: SHOW HAND');
+        status(`AI READY: SHOW HAND · ${inferFps}fps`);
       }
     };
 
@@ -1544,6 +1557,10 @@ const GestureController = ({
             baseOptions: { modelAssetPath: MODEL_PATH, delegate },
             runningMode: 'VIDEO',
             numHands: 1,
+            // 侧对、逆光、手离得远时默认 0.5 的阈值容易漏检，放宽一点更宽容
+            minHandDetectionConfidence: 0.4,
+            minHandPresenceConfidence: 0.4,
+            minTrackingConfidence: 0.4,
           });
 
         let created: GestureRecognizer;
@@ -1561,7 +1578,7 @@ const GestureController = ({
         }
         readyAt = performance.now();
 
-        status('AI READY: SHOW HAND');
+        status(`AI READY: SHOW HAND · ${inferFps}fps`);
         loop();
       } catch (error) {
         status(`ERROR: ${error instanceof Error ? error.message : 'MODEL FAILED'}`);
