@@ -74,6 +74,8 @@ const INTRO_PLAN = (() => {
     total: plan.total,
     pulseEnd: plan.pulse / plan.total,
     igniteEnd: (plan.pulse + plan.ignite) / plan.total,
+    // 散开用多久：不是瞬间归零，而是让光沿带子退回树脚、碎钻再飞出去
+    disperse: 1.5,
   };
 })();
 
@@ -1312,17 +1314,31 @@ const IgniteBurst = ({ ignite }: { ignite: { current: number } }) => {
 // ---------------------------------------------------------------------------
 // 时间轴：唯一时钟，0→1 走完整段四拍
 // ---------------------------------------------------------------------------
-const IntroClock = ({ ignite }: { ignite: { current: number } }) => {
+const IntroClock = ({
+  ignite,
+  disperse,
+}: {
+  ignite: { current: number };
+  disperse: { current: boolean };
+}) => {
   useFrame((_, delta) => {
     // 验收抓帧用：?introFreeze=0.33 把四拍定格在那一刻，方便逐帧截图
     if (INTRO_FREEZE !== null) {
       ignite.current = INTRO_FREEZE;
       return;
     }
-    if (ignite.current <= 0 || ignite.current >= 1) return;
     // 首帧/切后台回来时 delta 可能是好几秒，不夹住的话四拍会被一步跳过，
     // 慢机器上等于没有开场动画。夹到 50ms，保证每一拍都真的被画出来。
     const dt = Math.min(delta, 0.05);
+
+    // 散开：时间轴往回走，光从树顶退回树脚，碎钻顺着来路飞回原位
+    if (disperse.current) {
+      ignite.current = Math.max(0, ignite.current - dt / (INTRO_PLAN.disperse * INTRO_SLOW));
+      if (ignite.current <= 0) disperse.current = false;
+      return;
+    }
+
+    if (ignite.current <= 0 || ignite.current >= 1) return;
     ignite.current = Math.min(1, ignite.current + dt / (INTRO_PLAN.total * INTRO_SLOW));
   });
 
@@ -1335,6 +1351,7 @@ const IntroClock = ({ ignite }: { ignite: { current: number } }) => {
 const Experience = ({
   sceneState,
   ignite,
+  disperse,
   speedRef,
   gatherRef,
   wishKey,
@@ -1343,6 +1360,7 @@ const Experience = ({
 }: {
   sceneState: SceneState;
   ignite: { current: number };
+  disperse: { current: boolean };
   speedRef: { current: number };
   gatherRef: { current: GatherState };
   wishKey: number;
@@ -1362,7 +1380,7 @@ const Experience = ({
   return (
     <>
       <PerspectiveCamera makeDefault position={[0, 3, 42]} fov={42} />
-      <IntroClock ignite={ignite} />
+      <IntroClock ignite={ignite} disperse={disperse} />
       <OrbitControls
         ref={controlsRef}
         target={[0, -3, 0]}
@@ -1745,6 +1763,8 @@ export default function SnowyChristmasTree() {
   // 开场先散开成粒子云，四拍动效由 ignite 这一个时钟推进（见 INTRO）
   const [sceneState, setSceneState] = useState<SceneState>('CHAOS');
   const igniteRef = useRef(0);
+  // true 时时间轴往回走：散开不再是瞬间消失，而是光退回树脚、碎钻飞回原位
+  const disperseRef = useRef(false);
   const [aiStatus, setAiStatus] = useState('AI STANDBY');
   const [debugMode, setDebugMode] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -1770,7 +1790,8 @@ export default function SnowyChristmasTree() {
         strength: 1,
       };
     } else {
-      igniteRef.current = 0;
+      // 已经在散开了就别重复触发
+      if (igniteRef.current > 0) disperseRef.current = true;
       setSceneState('CHAOS');
     }
   };
@@ -1825,6 +1846,7 @@ export default function SnowyChristmasTree() {
           <Experience
             sceneState={sceneState}
             ignite={igniteRef}
+            disperse={disperseRef}
             speedRef={speedRef}
             gatherRef={gatherRef}
             wishKey={wishKey}
@@ -1926,10 +1948,12 @@ export default function SnowyChristmasTree() {
             className="hud-btn is-primary"
             onClick={() => {
               if (sceneState === 'FORMED') {
-                igniteRef.current = 0;
+                // 和张开手掌一样：倒放时间轴，慢慢散开
+                if (igniteRef.current > 0) disperseRef.current = true;
                 setSceneState('CHAOS');
               } else {
                 igniteRef.current = 0.0001;
+                disperseRef.current = false;
                 setSceneState('FORMED');
               }
             }}
