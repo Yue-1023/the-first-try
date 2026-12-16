@@ -109,7 +109,7 @@ src/App.tsx        整个场景：树 / 雪 / 灯 / 星 / 手势
 const INTRO = {
   mode: 'fast' as 'fast' | 'ceremony' | 'off', // 默认快版；切 'ceremony' 是 2.6s 仪式版；'off' 直接静帧
   auto: false,                                 // 默认不自动播：刷新后停在散开的星尘，握拳（或 ASSEMBLE）才聚成树；想要打开即播改 true
-  fast: { total: 1.8, pulse: 0.6, ignite: 0.2, recon: 1.0 },
+  fast: { total: 1.5, pulse: 0.42, ignite: 0.18, recon: 0.9 },
   ceremony: { total: 2.6, pulse: 0.9, ignite: 0.2, recon: 1.1 },
 };
 ```

@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# 版权音源：本地自备，不进版本库（菜单引用 /audio/last-christmas.mp3）
+public/audio/last-christmas.mp3
+
 # 自签证书（含私钥），不进版本库；换机器重跑 node make-cert.mjs 即可
 certs/
 

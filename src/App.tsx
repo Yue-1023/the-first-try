@@ -63,7 +63,7 @@ const INTRO = {
   // 默认不自动播：刷新后是已定格的树（CONFIGURED），要手动 DISPERSE → ASSEMBLE 才重放四拍。
   // 想要「打开即播」把这里改成 true。
   auto: false,
-  fast: { total: 1.8, pulse: 0.6, ignite: 0.2, recon: 1.0 },
+  fast: { total: 1.5, pulse: 0.42, ignite: 0.18, recon: 0.9 },
   ceremony: { total: 2.6, pulse: 0.9, ignite: 0.2, recon: 1.1 },
 };
 
@@ -1807,6 +1807,25 @@ const RenderFpsBadge = memo(() => {
 });
 
 // ---------------------------------------------------------------------------
+// 背景音乐：内置三首音乐盒循环曲（由 scripts/gen-music.py 合成，无版权顾虑）
+// + 可选自备的 Last Christmas；点按钮选曲，浏览器要求手势后才能出声
+// ---------------------------------------------------------------------------
+type MusicTrack = { id: string; title: string; short: string; src: string; hint?: string };
+const MUSIC_TRACKS: MusicTrack[] = [
+  { id: 'silent-night', title: 'Silent Night · 平安夜', short: 'Silent Night', src: '/audio/silent-night.wav' },
+  { id: 'jingle-bells', title: 'Jingle Bells · 铃儿响叮当', short: 'Jingle Bells', src: '/audio/jingle-bells.wav' },
+  { id: 'snowy-lullaby', title: 'Snowy Night Lullaby · 雪夜摇篮曲（原创）', short: 'Snowy Lullaby', src: '/audio/snowy-night-lullaby.wav' },
+  {
+    id: 'last-christmas',
+    title: 'Last Christmas（自备音源）',
+    short: 'Last Christmas',
+    src: '/audio/last-christmas.mp3',
+    hint: '需自备 public/audio/last-christmas.mp3',
+  },
+];
+const MUSIC_VOLUME = 0.3;
+
+// ---------------------------------------------------------------------------
 // 应用入口
 // ---------------------------------------------------------------------------
 export default function SnowyChristmasTree() {
@@ -1858,6 +1877,81 @@ export default function SnowyChristmasTree() {
   // 组件卸载时把还没走完的 toast 计时器清掉，避免 setState on unmounted
   useEffect(() => () => window.clearTimeout(wishTimer.current), []);
 
+  // --- 背景音乐：默认关（浏览器禁止自动出声）；点按钮选曲，切后台自动停 ---
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [musicOn, setMusicOn] = useState(false);
+  const [musicMissing, setMusicMissing] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [musicIndex, setMusicIndex] = useState(0);
+  const fadeRamp = useRef(0);
+
+  const fadeMusicTo = (el: HTMLAudioElement, target: number, ms: number, done?: () => void) => {
+    window.cancelAnimationFrame(fadeRamp.current);
+    const from = el.volume;
+    const start = performance.now();
+    const step = (t: number) => {
+      const k = Math.min(1, (t - start) / ms);
+      el.volume = Math.min(1, Math.max(0, from + (target - from) * k));
+      if (k < 1) fadeRamp.current = window.requestAnimationFrame(step);
+      else done?.();
+    };
+    fadeRamp.current = window.requestAnimationFrame(step);
+  };
+
+  // 初始把第一首的地址挂到 audio 上；之后换曲全部走 playTrack 手动改 src
+  useEffect(() => {
+    const el = audioRef.current;
+    if (el && !el.getAttribute('src')) el.src = MUSIC_TRACKS[0].src;
+  }, []);
+
+  const playTrack = (index: number) => {
+    const el = audioRef.current;
+    if (!el) return;
+    setMusicOpen(false);
+    if (index === musicIndex && musicOn) {
+      // 再点当前曲目 = 暂停
+      setMusicOn(false);
+      fadeMusicTo(el, 0, 400, () => el.pause());
+      return;
+    }
+    setMusicMissing(false);
+    if (index !== musicIndex) {
+      window.cancelAnimationFrame(fadeRamp.current);
+      el.pause();
+      el.src = MUSIC_TRACKS[index].src;
+      el.load();
+      setMusicIndex(index);
+    }
+    el.volume = 0;
+    el.play()
+      .then(() => {
+        setMusicOn(true);
+        fadeMusicTo(el, MUSIC_VOLUME, 700);
+      })
+      .catch(() => {
+        setMusicOn(false);
+        setMusicMissing(true);
+      });
+  };
+
+  useEffect(() => {
+    const onVisibility = () => {
+      const el = audioRef.current;
+      if (!el) return;
+      if (document.hidden) {
+        el.pause();
+      } else if (musicOn) {
+        el.volume = MUSIC_VOLUME;
+        el.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [musicOn]);
+
+  // 卸载时停掉还没走完的淡入淡出
+  useEffect(() => () => window.cancelAnimationFrame(fadeRamp.current), []);
+
   // 挂载即起算：没有 1.5s 空等（INTRO.mode = 'off' 时直接静帧，供截图验收）
   useEffect(() => {
     if (INTRO.mode === 'off') {
@@ -1887,6 +1981,16 @@ export default function SnowyChristmasTree() {
 
   return (
     <div style={{ width: '100vw', height: '100vh', background: '#04060c', position: 'relative', overflow: 'hidden' }}>
+      {/* 背景音乐：src 由 playTrack 切换；loop 循环；文件缺失时 onError 会把按钮标成 NO MUSIC */}
+      <audio
+        ref={audioRef}
+        loop
+        preload="none"
+        onError={() => {
+          setMusicOn(false);
+          setMusicMissing(true);
+        }}
+      />
       <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
         <Canvas
           dpr={DPR_OVERRIDE ?? (compact ? [1, 1.6] : [1, 2])}
@@ -1987,6 +2091,50 @@ export default function SnowyChristmasTree() {
         </div>
 
         <div className="hud-actions">
+          <div className="music-menu-wrap">
+            <button
+              type="button"
+              className={`hud-btn ${musicOn ? 'is-active' : ''}`}
+              onClick={() => setMusicOpen((value) => !value)}
+              aria-expanded={musicOpen}
+              title={
+                musicMissing
+                  ? `当前曲目文件缺失：${MUSIC_TRACKS[musicIndex].title}`
+                  : `背景音乐：${MUSIC_TRACKS[musicIndex].title}`
+              }
+            >
+              {musicOn
+                ? `♪ ${MUSIC_TRACKS[musicIndex].short}`
+                : musicMissing
+                  ? 'NO MUSIC'
+                  : '♪ MUSIC'}
+            </button>
+            {musicOpen && (
+              <>
+                <div className="music-menu-backdrop" onClick={() => setMusicOpen(false)} />
+                <div className="music-menu" role="menu" aria-label="背景音乐">
+                  <div className="music-menu-title">背景音乐 · 点击播放</div>
+                  {MUSIC_TRACKS.map((track, index) => (
+                    <button
+                      key={track.id}
+                      type="button"
+                      role="menuitem"
+                      className={`music-item ${index === musicIndex && musicOn ? 'is-active' : ''}`}
+                      onClick={() => playTrack(index)}
+                      title={track.hint}
+                    >
+                      <span>
+                        {index === musicIndex && musicOn ? '❚❚' : '▶'} {track.title}
+                      </span>
+                      {index === musicIndex && musicMissing && (
+                        <span className="music-item-hint">文件缺失，放到 public/audio/ 后重试</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           <button
             type="button"
             className={`hud-btn ${debugMode ? 'is-active' : ''}`}
