@@ -21,13 +21,7 @@
     "three": "^0.169.0",
     "uuid": "^11.0.3"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
-  },
   "devDependencies": {
-    "@esbuild/win32-x64": "0.21.5",
     "@eslint/js": "^9.14.0",
     "@types/node": "^22.9.0",
     "@types/react": "^18.3.12",
