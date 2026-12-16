@@ -21,8 +21,10 @@ type SceneState = 'CHAOS' | 'FORMED';
 // ---------------------------------------------------------------------------
 // 素材：本地手势模型 / wasm（离线可用）
 // ---------------------------------------------------------------------------
-const WASM_PATH = '/mediapipe/wasm';
-const MODEL_PATH = '/models/gesture_recognizer.task';
+// 资源根：由 vite 的 base 注入（'/' 或 './'），这样 GitHub Pages 子路径也能加载模型 / 音频
+const ASSET_BASE = import.meta.env.BASE_URL;
+const WASM_PATH = `${ASSET_BASE}mediapipe/wasm`;
+const MODEL_PATH = `${ASSET_BASE}models/gesture_recognizer.task`;
 
 // ---------------------------------------------------------------------------
 // 配置：雪夜配色
@@ -1812,14 +1814,14 @@ const RenderFpsBadge = memo(() => {
 // ---------------------------------------------------------------------------
 type MusicTrack = { id: string; title: string; short: string; src: string; hint?: string };
 const MUSIC_TRACKS: MusicTrack[] = [
-  { id: 'silent-night', title: 'Silent Night · 平安夜', short: 'Silent Night', src: '/audio/silent-night.wav' },
-  { id: 'jingle-bells', title: 'Jingle Bells · 铃儿响叮当', short: 'Jingle Bells', src: '/audio/jingle-bells.wav' },
-  { id: 'snowy-lullaby', title: 'Snowy Night Lullaby · 雪夜摇篮曲（原创）', short: 'Snowy Lullaby', src: '/audio/snowy-night-lullaby.wav' },
+  { id: 'silent-night', title: 'Silent Night · 平安夜', short: 'Silent Night', src: `${ASSET_BASE}audio/silent-night.wav` },
+  { id: 'jingle-bells', title: 'Jingle Bells · 铃儿响叮当', short: 'Jingle Bells', src: `${ASSET_BASE}audio/jingle-bells.wav` },
+  { id: 'snowy-lullaby', title: 'Snowy Night Lullaby · 雪夜摇篮曲（原创）', short: 'Snowy Lullaby', src: `${ASSET_BASE}audio/snowy-night-lullaby.wav` },
   {
     id: 'last-christmas',
     title: 'Last Christmas（自备音源）',
     short: 'Last Christmas',
-    src: '/audio/last-christmas.mp3',
+    src: `${ASSET_BASE}audio/last-christmas.mp3`,
     hint: '需自备 public/audio/last-christmas.mp3',
   },
 ];
