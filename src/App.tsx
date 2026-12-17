@@ -1466,20 +1466,22 @@ const GestureController = ({
   onGesture,
   onMove,
   onStatus,
+  onVictory,
   debug,
   retryKey,
 }: {
   onGesture: (state: SceneState, hand: { x: number; y: number }) => void;
   onMove: (speed: number) => void;
   onStatus: (text: string) => void;
+  onVictory: () => void;
   debug: boolean;
   retryKey: number;
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const callbacks = useRef({ onGesture, onMove, onStatus });
-  callbacks.current = { onGesture, onMove, onStatus };
+  const callbacks = useRef({ onGesture, onMove, onStatus, onVictory });
+  callbacks.current = { onGesture, onMove, onStatus, onVictory };
 
   // 只在重试时重建识别器；debug 开关不能进依赖，否则每次点 DEBUG 都会重开摄像头
   const debugRef = useRef(debug);
@@ -1576,11 +1578,15 @@ const GestureController = ({
 
       const gesture = results.gestures?.[0]?.[0];
       const nowMs = performance.now();
-      const isPalm = gesture?.categoryName === 'Open_Palm' || gesture?.categoryName === 'Closed_Fist';
+      // MediaPipe 手势模型自带 7 类：Closed_Fist / Open_Palm / Pointing_Up / Thumb_Down / Thumb_Up / Victory(比耶) / ILoveYou
+      const isAction =
+        gesture?.categoryName === 'Open_Palm' ||
+        gesture?.categoryName === 'Closed_Fist' ||
+        gesture?.categoryName === 'Victory';
       // 掌心位置：既用来轻微带一下视角，也让爆开的粒子先从手掌那边聚拢
       const palm = results.landmarks?.[0]?.[0];
 
-      if (gesture && gesture.score > 0.45 && isPalm) {
+      if (gesture && gesture.score > 0.45 && isAction) {
         lastSeen = nowMs;
         if (gesture.categoryName === lastCategory) streak += 1;
         else {
@@ -1591,13 +1597,18 @@ const GestureController = ({
         if (streak >= 2 && gesture.categoryName !== firedCategory && nowMs - lastToggle > 300) {
           lastToggle = nowMs;
           firedCategory = gesture.categoryName;
-          callbacks.current.onGesture(gesture.categoryName === 'Open_Palm' ? 'CHAOS' : 'FORMED', {
-            x: palm?.x ?? 0.5,
-            y: palm?.y ?? 0.5,
-          });
+          if (gesture.categoryName === 'Victory') {
+            // 比耶：点一次金星许愿（金色粒子从星下炸开 + 许愿文案），不改树的状态
+            callbacks.current.onVictory();
+          } else {
+            callbacks.current.onGesture(gesture.categoryName === 'Open_Palm' ? 'CHAOS' : 'FORMED', {
+              x: palm?.x ?? 0.5,
+              y: palm?.y ?? 0.5,
+            });
+          }
         }
         status(
-          `DETECTED: ${gesture.categoryName === 'Open_Palm' ? 'OPEN PALM' : 'CLOSED FIST'} · ${gesture.score.toFixed(2)} · ${inferFps}fps`,
+          `DETECTED: ${gesture.categoryName === 'Open_Palm' ? 'OPEN PALM' : gesture.categoryName === 'Closed_Fist' ? 'CLOSED FIST' : 'VICTORY'} · ${gesture.score.toFixed(2)} · ${inferFps}fps`,
         );
       } else {
         streak = 0;
@@ -1611,7 +1622,7 @@ const GestureController = ({
         const raw = Math.abs(offset) > 0.05 ? -offset * 0.13 : 0;
         smooth += (raw - smooth) * 0.18;
         callbacks.current.onMove(smooth);
-        if (!gesture || gesture.score <= 0.45 || !isPalm) {
+        if (!gesture || gesture.score <= 0.45 || !isAction) {
           status('AI READY: HAND TRACKED');
         }
       } else {
@@ -2022,6 +2033,7 @@ export default function SnowyChristmasTree() {
           speedRef.current = speed;
         }}
         onStatus={setAiStatus}
+        onVictory={handleWish}
         debug={debugMode}
         retryKey={aiRetry}
       />
@@ -2091,7 +2103,7 @@ export default function SnowyChristmasTree() {
                 : aiStatus.includes('https')
                   ? '摄像头需 https 或 localhost · 当前仍可用鼠标拖拽旋转、点金星许愿'
                   : '允许摄像头权限后点击右上角重试 · 亦可用鼠标拖拽旋转、点金星许愿'
-              : '握拳聚合 · 张掌散开 · 移掌旋转 · 鼠标拖拽/滚轮 · 点金星许愿'}
+              : '握拳聚合 · 张掌散开 · 比耶许愿 · 移掌旋转 · 拖拽/滚轮 · 点星许愿'}
           </div>
         </div>
 
