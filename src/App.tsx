@@ -314,9 +314,11 @@ const SnowMaterial = shaderMaterial(
   {
     uTime: 0,
     uColor: new THREE.Color('#d7e4ff'),
+    uSizeMul: 1,
   },
   /* glsl */ `
     uniform float uTime;
+    uniform float uSizeMul;
 
     attribute float aSpeed;
     attribute float aSize;
@@ -338,7 +340,7 @@ const SnowMaterial = shaderMaterial(
       p.x = sx;
 
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
-      gl_PointSize = aSize * (140.0 / -mv.z);
+      gl_PointSize = aSize * (140.0 / -mv.z) * uSizeMul;
       gl_Position = projectionMatrix * mv;
 
       float nearFade = smoothstep(-2.0, -16.0, mv.z);
@@ -427,6 +429,7 @@ type GatherState = { x: number; y: number; z: number; strength: number };
 type PointsMaterialHandle = {
   uTime: number;
   uProgress: number;
+  uSizeMul?: number;
 };
 
 type FoliageMaterialHandle = PointsMaterialHandle & {
@@ -784,11 +787,19 @@ const RIBBON_POINTS: THREE.Vector3[] = Array.from({ length: LIGHT_STRANDS }, (_,
   buildStrand(s, 90)
 ).flat();
 
-const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; ghost?: boolean }) => {
+const FairyLights = ({
+  ignite,
+  ghost = false,
+  lightsRef,
+}: {
+  ignite: { current: number };
+  ghost?: boolean;
+  lightsRef: { current: number };
+}) => {
   const groupRef = useRef<THREE.Group>(null);
 
   // 光带材质：加法混合，中间实、两边虚，带一道顺着盘旋方向流动的光斑
-  const wireUniforms = useRef({ uPulse: { value: 0 }, uTime: { value: 0 } });
+  const wireUniforms = useRef({ uPulse: { value: 0 }, uTime: { value: 0 }, uDim: { value: 1 } });
   const wireMaterial = useMemo(() => {
     return new THREE.ShaderMaterial({
       transparent: true,
@@ -797,6 +808,7 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
       uniforms: {
         uPulse: wireUniforms.current.uPulse,
         uTime: wireUniforms.current.uTime,
+        uDim: wireUniforms.current.uDim,
         uColorA: { value: new THREE.Color('#ffb964') },
         uColorB: { value: new THREE.Color('#fff4de') },
       },
@@ -810,6 +822,7 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
       fragmentShader: `
         uniform float uPulse;
         uniform float uTime;
+        uniform float uDim;
         uniform vec3 uColorA;
         uniform vec3 uColorB;
         varying vec2 vUvRibbon;
@@ -821,7 +834,7 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
           vec3 col = mix(uColorA, uColorB, edge * 0.55);
           float alpha = edge * lit * (0.5 + 0.5 * flow);
           // 整体压一档亮度，把针叶从光带的白里让出来
-          gl_FragColor = vec4(col * core * (0.55 + 1.15 * lit) * 0.66, alpha * 0.8);
+          gl_FragColor = vec4(col * core * (0.55 + 1.15 * lit) * 0.66 * uDim, alpha * 0.8 * uDim);
         }
       `,
     });
@@ -879,6 +892,9 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
     const pulse = MathUtils.clamp(t / Math.max(INTRO_PLAN.pulseEnd, 0.001), 0, 1);
     wireUniforms.current.uPulse.value = pulse;
     wireUniforms.current.uTime.value = time;
+    // 熄灯开关（Thumb_Down）：0 → 光带和灯珠一起灭，星还在
+    const dim = lightsRef.current;
+    wireUniforms.current.uDim.value = dim;
     // 光走过的位置以上，灯珠还没亮
     const pulseHeight = MathUtils.lerp(-13, 13, pulse);
     const lit = t > 0.0001;
@@ -901,7 +917,7 @@ const FairyLights = ({ ignite, ghost = false }: { ignite: { current: number }; g
       const wave = (Math.sin(time * item.speed * 0.55 + item.timeOffset) + 1) / 2;
       const chase = Math.max(0, Math.sin(time * 0.9 - item.targetPos.y * 0.35));
       const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (mat) mat.emissiveIntensity = on * (0.8 + wave * 0.5 + chase * 0.45);
+      if (mat) mat.emissiveIntensity = on * (0.8 + wave * 0.5 + chase * 0.45) * dim;
     });
   });
 
@@ -1095,8 +1111,10 @@ const Updraft = () => {
 // ---------------------------------------------------------------------------
 // 全局飘雪
 // ---------------------------------------------------------------------------
-const Snowfall = () => {
+const Snowfall = ({ boost }: { boost: { current: number } }) => {
   const materialRef = useRef<PointsMaterialHandle | null>(null);
+  // 自己的时间：boost 越大雪下得越急（风、旋、下落都是同一个 uTime 驱动的）
+  const snowTime = useRef(0);
 
   const { positions, speeds, sizes, phases } = useMemo(() => {
     const count = CONFIG.counts.snow;
@@ -1116,9 +1134,12 @@ const Snowfall = () => {
     return { positions, speeds, sizes, phases };
   }, []);
 
-  useFrame((rootState) => {
+  useFrame((_, delta) => {
     const m = materialRef.current;
-    if (m) m.uTime = rootState.clock.elapsedTime;
+    if (!m) return;
+    snowTime.current += Math.min(delta, 0.05) * boost.current;
+    m.uTime = snowTime.current;
+    m.uSizeMul = 1 + (boost.current - 1) * 0.45;
   });
 
   return (
@@ -1372,6 +1393,9 @@ const Experience = ({
   wishKey,
   onWish,
   compact,
+  lightsRef,
+  snowBoostRef,
+  viewResetRef,
 }: {
   sceneState: SceneState;
   ignite: { current: number };
@@ -1381,12 +1405,22 @@ const Experience = ({
   wishKey: number;
   onWish: () => void;
   compact: boolean;
+  lightsRef: { current: number };
+  snowBoostRef: { current: number };
+  viewResetRef: { current: number };
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
 
   useFrame(() => {
     const controls = controlsRef.current;
     if (!controls) return;
+    // Pointing_Up：把镜头放回正面初始机位
+    if (viewResetRef.current > 0) {
+      viewResetRef.current = 0;
+      controls.object.position.set(0, 3, 42);
+      controls.target.set(0, -3, 0);
+      controls.update();
+    }
     const drift = sceneState === 'FORMED' ? 0.0018 : 0.0006;
     controls.setAzimuthalAngle(controls.getAzimuthalAngle() + drift + speedRef.current);
     controls.update();
@@ -1426,11 +1460,11 @@ const Experience = ({
         <SnowDust ignite={ignite} />
         <Suspense fallback={null}>
           <ChristmasElements ignite={ignite} />
-          <FairyLights ignite={ignite} />
+          <FairyLights ignite={ignite} lightsRef={lightsRef} />
           {/* 灯串沿地面镜像下去，压暗，透过雪地柔光当"倒影"用；手机上省掉 */}
           {!compact && (
             <group position={[0, -24.8, 0]} scale={[1, -1, 1]}>
-              <FairyLights ignite={ignite} ghost />
+              <FairyLights ignite={ignite} ghost lightsRef={lightsRef} />
             </group>
           )}
           <TopStar ignite={ignite} onWish={onWish} />
@@ -1441,7 +1475,7 @@ const Experience = ({
       </group>
 
       <Updraft />
-      <Snowfall />
+      <Snowfall boost={snowBoostRef} />
       {compact ? (
         <EffectComposer>
           <Bloom luminanceThreshold={0.82} luminanceSmoothing={0.25} intensity={0.8} radius={0.7} mipmapBlur />
@@ -1459,6 +1493,26 @@ const Experience = ({
   );
 };
 
+// 模型自带的 7 个手势（labels.txt 顺序：None, Closed_Fist, Open_Palm, Pointing_Up, Thumb_Down, Thumb_Up, Victory, ILoveYou）
+const GESTURE_ACTIONS = [
+  'Open_Palm',
+  'Closed_Fist',
+  'Pointing_Up',
+  'Thumb_Down',
+  'Thumb_Up',
+  'Victory',
+  'ILoveYou',
+];
+const GESTURE_LABELS: Record<string, string> = {
+  Open_Palm: 'OPEN PALM',
+  Closed_Fist: 'CLOSED FIST',
+  Pointing_Up: 'POINTING UP',
+  Thumb_Down: 'THUMB DOWN',
+  Thumb_Up: 'THUMB UP',
+  Victory: 'VICTORY',
+  ILoveYou: 'I LOVE YOU',
+};
+
 // ---------------------------------------------------------------------------
 // 手势控制器：模型本地加载，离开时彻底释放摄像头
 // ---------------------------------------------------------------------------
@@ -1466,22 +1520,22 @@ const GestureController = ({
   onGesture,
   onMove,
   onStatus,
-  onVictory,
+  onAction,
   debug,
   retryKey,
 }: {
   onGesture: (state: SceneState, hand: { x: number; y: number }) => void;
   onMove: (speed: number) => void;
   onStatus: (text: string) => void;
-  onVictory: () => void;
+  onAction: (category: string) => void;
   debug: boolean;
   retryKey: number;
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const callbacks = useRef({ onGesture, onMove, onStatus, onVictory });
-  callbacks.current = { onGesture, onMove, onStatus, onVictory };
+  const callbacks = useRef({ onGesture, onMove, onStatus, onAction });
+  callbacks.current = { onGesture, onMove, onStatus, onAction };
 
   // 只在重试时重建识别器；debug 开关不能进依赖，否则每次点 DEBUG 都会重开摄像头
   const debugRef = useRef(debug);
@@ -1579,10 +1633,7 @@ const GestureController = ({
       const gesture = results.gestures?.[0]?.[0];
       const nowMs = performance.now();
       // MediaPipe 手势模型自带 7 类：Closed_Fist / Open_Palm / Pointing_Up / Thumb_Down / Thumb_Up / Victory(比耶) / ILoveYou
-      const isAction =
-        gesture?.categoryName === 'Open_Palm' ||
-        gesture?.categoryName === 'Closed_Fist' ||
-        gesture?.categoryName === 'Victory';
+      const isAction = !!gesture && GESTURE_ACTIONS.includes(gesture.categoryName);
       // 掌心位置：既用来轻微带一下视角，也让爆开的粒子先从手掌那边聚拢
       const palm = results.landmarks?.[0]?.[0];
 
@@ -1597,18 +1648,18 @@ const GestureController = ({
         if (streak >= 2 && gesture.categoryName !== firedCategory && nowMs - lastToggle > 300) {
           lastToggle = nowMs;
           firedCategory = gesture.categoryName;
-          if (gesture.categoryName === 'Victory') {
-            // 比耶：点一次金星许愿（金色粒子从星下炸开 + 许愿文案），不改树的状态
-            callbacks.current.onVictory();
-          } else {
+          if (gesture.categoryName === 'Open_Palm' || gesture.categoryName === 'Closed_Fist') {
             callbacks.current.onGesture(gesture.categoryName === 'Open_Palm' ? 'CHAOS' : 'FORMED', {
               x: palm?.x ?? 0.5,
               y: palm?.y ?? 0.5,
             });
+          } else {
+            // 其余 5 个手势只触发各自的小动作，不改树的聚合状态
+            callbacks.current.onAction(gesture.categoryName);
           }
         }
         status(
-          `DETECTED: ${gesture.categoryName === 'Open_Palm' ? 'OPEN PALM' : gesture.categoryName === 'Closed_Fist' ? 'CLOSED FIST' : 'VICTORY'} · ${gesture.score.toFixed(2)} · ${inferFps}fps`,
+          `DETECTED: ${GESTURE_LABELS[gesture.categoryName] ?? gesture.categoryName} · ${gesture.score.toFixed(2)} · ${inferFps}fps`,
         );
       } else {
         streak = 0;
@@ -1862,6 +1913,10 @@ export default function SnowyChristmasTree() {
   // 点金星许愿：换一个 key 就重新放一次粒子
   const [wishKey, setWishKey] = useState(0);
   const [wishText, setWishText] = useState('');
+  // 手势小动作的状态：灯光开关（0 灭 / 1 亮）、大雪倍率、视角回正计数
+  const lightsRef = useRef(1);
+  const snowBoostRef = useRef(1);
+  const viewResetRef = useRef(0);
 
   const handleGesture = (next: SceneState, hand: { x: number; y: number }) => {
     if (next === 'FORMED') {
@@ -1883,11 +1938,34 @@ export default function SnowyChristmasTree() {
 
   const wishTimer = useRef<number | undefined>(undefined);
 
-  const handleWish = () => {
-    setWishKey((value) => value + 1);
-    setWishText('Merry Christmas · 愿你所愿皆成');
+  const showToast = (text: string) => {
+    setWishText(text);
     window.clearTimeout(wishTimer.current);
     wishTimer.current = window.setTimeout(() => setWishText(''), 4200);
+  };
+
+  const handleWish = () => {
+    setWishKey((value) => value + 1);
+    showToast('Merry Christmas · 愿你所愿皆成');
+  };
+
+  // 手势小动作分发：握拳/张掌走 handleGesture，其余 5 类走这里
+  const handleGestureAction = (category: string) => {
+    if (category === 'Victory') {
+      handleWish();
+    } else if (category === 'Thumb_Up') {
+      setWishKey((value) => value + 1);
+      showToast('Merry Christmas · 好事发生');
+    } else if (category === 'Pointing_Up') {
+      viewResetRef.current += 1;
+      showToast('视角已回正');
+    } else if (category === 'Thumb_Down') {
+      lightsRef.current = lightsRef.current > 0.5 ? 0 : 1;
+      showToast(lightsRef.current > 0.5 ? '灯又亮起来了' : '熄灯 · 夜色正好');
+    } else if (category === 'ILoveYou') {
+      snowBoostRef.current = snowBoostRef.current > 1.5 ? 1 : 2.2;
+      showToast(snowBoostRef.current > 1.5 ? 'Love you · 大雪纷飞' : '雪小下来了');
+    }
   };
 
   // 组件卸载时把还没走完的 toast 计时器清掉，避免 setState on unmounted
@@ -2023,6 +2101,9 @@ export default function SnowyChristmasTree() {
             wishKey={wishKey}
             onWish={handleWish}
             compact={compact}
+            lightsRef={lightsRef}
+            snowBoostRef={snowBoostRef}
+            viewResetRef={viewResetRef}
           />
         </Canvas>
       </div>
@@ -2033,7 +2114,7 @@ export default function SnowyChristmasTree() {
           speedRef.current = speed;
         }}
         onStatus={setAiStatus}
-        onVictory={handleWish}
+        onAction={handleGestureAction}
         debug={debugMode}
         retryKey={aiRetry}
       />
@@ -2103,7 +2184,7 @@ export default function SnowyChristmasTree() {
                 : aiStatus.includes('https')
                   ? '摄像头需 https 或 localhost · 当前仍可用鼠标拖拽旋转、点金星许愿'
                   : '允许摄像头权限后点击右上角重试 · 亦可用鼠标拖拽旋转、点金星许愿'
-              : '握拳聚合 · 张掌散开 · 比耶许愿 · 移掌旋转 · 拖拽/滚轮 · 点星许愿'}
+              : '握拳聚合 · 张掌散开 · 比耶/👍许愿 · ☝️回正 · 👎熄灯 · 🤟大雪 · 移掌旋转'}
           </div>
         </div>
 
