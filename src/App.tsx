@@ -651,6 +651,9 @@ const ChristmasElements = ({ ignite }: { ignite: { current: number } }) => {
       // 落位用 ease-out：最后一下轻轻停住，而不是匀速撞在位置上
       const ease = 1 - Math.pow(1 - reveal, 3);
       child.position.lerpVectors(item.chaosPos, item.targetPos, ease);
+      // 散开（ignite=0）时礼物/彩球直接缩没，不留在星尘里当"漂浮的盒子"；落位过程中随 ease 长出来
+      const grow = Math.max(MathUtils.smoothstep(ease, 0, 1), 0.0001);
+      child.scale.setScalar(item.scale * grow);
       child.rotation.y += delta * (0.35 + (1 - reveal) * 1.25) * item.speed;
       // 旋转从自由翻滚平滑过渡到轻微呼吸，不再在 reveal=0.5 处硬切
       const settle = MathUtils.smoothstep(reveal, 0.35, 0.65);
