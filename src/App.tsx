@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect, memo, Suspense } from 'react';
+import { useState, useMemo, useRef, useEffect, memo, Suspense, type ChangeEvent } from 'react';
 import './App.css';
 import { Canvas, useFrame, useThree, extend } from '@react-three/fiber';
 import {
@@ -1977,7 +1977,12 @@ export default function SnowyChristmasTree() {
   const [musicMissing, setMusicMissing] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [musicIndex, setMusicIndex] = useState(0);
+  // 本地音乐：只活在当前页面里（blob URL），不上传、不落盘
+  const [customTrack, setCustomTrack] = useState<MusicTrack | null>(null);
+  const customUrlRef = useRef<string | null>(null);
   const fadeRamp = useRef(0);
+  const tracks = customTrack ? [...MUSIC_TRACKS, customTrack] : MUSIC_TRACKS;
+  const currentTrack = tracks[Math.min(musicIndex, tracks.length - 1)] ?? MUSIC_TRACKS[0];
 
   const fadeMusicTo = (el: HTMLAudioElement, target: number, ms: number, done?: () => void) => {
     window.cancelAnimationFrame(fadeRamp.current);
@@ -1998,21 +2003,22 @@ export default function SnowyChristmasTree() {
     if (el && !el.getAttribute('src')) el.src = MUSIC_TRACKS[0].src;
   }, []);
 
-  const playTrack = (index: number) => {
+  const startTrack = (track: MusicTrack, index: number) => {
     const el = audioRef.current;
     if (!el) return;
     setMusicOpen(false);
-    if (index === musicIndex && musicOn) {
-      // 再点当前曲目 = 暂停
+    // 同一首（索引和 src 都没变）才算"再点当前曲目 = 暂停"
+    const same = index === musicIndex && el.getAttribute('src') === track.src;
+    if (same && musicOn) {
       setMusicOn(false);
       fadeMusicTo(el, 0, 400, () => el.pause());
       return;
     }
     setMusicMissing(false);
-    if (index !== musicIndex) {
+    if (!same) {
       window.cancelAnimationFrame(fadeRamp.current);
       el.pause();
-      el.src = MUSIC_TRACKS[index].src;
+      el.src = track.src;
       el.load();
       setMusicIndex(index);
     }
@@ -2027,6 +2033,39 @@ export default function SnowyChristmasTree() {
         setMusicMissing(true);
       });
   };
+
+  const playTrack = (index: number) => {
+    startTrack(tracks[index], index);
+  };
+
+  // MUSIC 菜单里的「上传本地音乐」：选完立刻循环播放，再选一首会替换掉上一首
+  const handleLocalUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const oldUrl = customUrlRef.current;
+    const url = URL.createObjectURL(file);
+    customUrlRef.current = url;
+    if (oldUrl) window.setTimeout(() => URL.revokeObjectURL(oldUrl), 1500);
+    const base = file.name.replace(/\.[^.\\/]+$/, '') || '本地音乐';
+    const track: MusicTrack = {
+      id: 'local',
+      title: `${base}（本地）`,
+      short: base.length > 16 ? `${base.slice(0, 16)}…` : base,
+      src: url,
+      hint: '本地文件，仅在本页播放，刷新后需要重新选择',
+    };
+    setCustomTrack(track);
+    startTrack(track, MUSIC_TRACKS.length);
+  };
+
+  // 卸载时释放 blob URL
+  useEffect(
+    () => () => {
+      if (customUrlRef.current) URL.revokeObjectURL(customUrlRef.current);
+    },
+    []
+  );
 
   useEffect(() => {
     const onVisibility = () => {
@@ -2197,12 +2236,12 @@ export default function SnowyChristmasTree() {
               aria-expanded={musicOpen}
               title={
                 musicMissing
-                  ? `当前曲目文件缺失：${MUSIC_TRACKS[musicIndex].title}`
-                  : `背景音乐：${MUSIC_TRACKS[musicIndex].title}`
+                  ? `当前曲目无法播放：${currentTrack.title}`
+                  : `背景音乐：${currentTrack.title}`
               }
             >
               {musicOn
-                ? `♪ ${MUSIC_TRACKS[musicIndex].short}`
+                ? `♪ ${currentTrack.short}`
                 : musicMissing
                   ? 'NO MUSIC'
                   : '♪ MUSIC'}
@@ -2212,7 +2251,7 @@ export default function SnowyChristmasTree() {
                 <div className="music-menu-backdrop" onClick={() => setMusicOpen(false)} />
                 <div className="music-menu" role="menu" aria-label="背景音乐">
                   <div className="music-menu-title">背景音乐 · 点击播放</div>
-                  {MUSIC_TRACKS.map((track, index) => (
+                  {tracks.map((track, index) => (
                     <button
                       key={track.id}
                       type="button"
@@ -2225,10 +2264,25 @@ export default function SnowyChristmasTree() {
                         {index === musicIndex && musicOn ? '❚❚' : '▶'} {track.title}
                       </span>
                       {index === musicIndex && musicMissing && (
-                        <span className="music-item-hint">文件缺失，放到 public/audio/ 后重试</span>
+                        <span className="music-item-hint">
+                          {track.id === 'local'
+                            ? '无法播放这个文件（格式不支持或已损坏？）'
+                            : '文件缺失，放到 public/audio/ 后重试'}
+                        </span>
                       )}
                     </button>
                   ))}
+                  <div className="music-menu-sep" />
+                  <label className="music-item music-upload">
+                    <span>⬆ 上传本地音乐</span>
+                    <span className="music-upload-hint">MP3 / WAV / M4A / OGG · 只在本机播放，不上传</span>
+                    <input
+                      type="file"
+                      className="music-upload-input"
+                      accept="audio/*,.mp3,.wav,.m4a,.m4b,.aac,.ogg,.opus,.flac"
+                      onChange={handleLocalUpload}
+                    />
+                  </label>
                 </div>
               </>
             )}

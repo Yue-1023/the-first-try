@@ -448,6 +448,31 @@ canvas {
   letter-spacing: 0.3px;
 }
 
+.music-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 210, 122, 0.18);
+}
+
+.music-upload {
+  border-color: rgba(255, 210, 122, 0.22);
+  color: rgba(255, 210, 122, 0.92);
+}
+
+.music-upload:hover {
+  border-color: rgba(255, 210, 122, 0.55);
+}
+
+.music-upload-input {
+  display: none;
+}
+
+.music-upload-hint {
+  font-size: 10px;
+  color: rgba(232, 240, 255, 0.45);
+  letter-spacing: 0.3px;
+}
+
 /* Hand Tracking Debug Window — aligned to right edge above action buttons */
 .debug-panel {
   position: fixed;
